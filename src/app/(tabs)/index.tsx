@@ -416,38 +416,40 @@ export default function HomeScreen() {
         ) : trendingError && !trending ? (
           errorCard(trendingError)
         ) : (
-          <Pressable
-            onPress={() =>
-              router.push({
-                pathname: '/playlist/[id]',
-                params: { id: TRENDING_PLAYLIST_ID },
-              })}
-            style={({ pressed }) => [styles.trendingCard, pressed && styles.pressed]}
-            accessibilityRole="button"
-            accessibilityLabel="Open Top Trending playlist, trending in India"
-          >
-            {trending?.[0]?.thumbnailUrl ? (
-              <Image
-                source={{ uri: squareArtworkUrl(trending[0].thumbnailUrl, 224) }}
-                style={styles.trendingImage}
-                resizeMode="cover"
-              />
-            ) : (
-              <ArtworkTile
-                artwork={TRENDING_ARTWORK}
-                size={112}
-                borderRadius={8}
-                showRing={false}
-              />
-            )}
-            <View style={styles.trendingCopy}>
-              <Text style={styles.trendingLabel}>Playlist</Text>
-              <Text numberOfLines={2} style={styles.trendingName}>Top Trending</Text>
-              <Text numberOfLines={2} style={styles.trendingSubtitle}>
-                Trending in India
-                {trending && trending.length > 0 ? ` · ${trending.length} songs` : ''}
-              </Text>
-            </View>
+          <View style={styles.trendingCard}>
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: '/playlist/[id]',
+                  params: { id: TRENDING_PLAYLIST_ID },
+                })}
+              style={({ pressed }) => [styles.trendingInfo, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Open Top Trending playlist, trending in India"
+            >
+              {trending?.[0]?.thumbnailUrl ? (
+                <Image
+                  source={{ uri: squareArtworkUrl(trending[0].thumbnailUrl, 224) }}
+                  style={styles.trendingImage}
+                  resizeMode="cover"
+                />
+              ) : (
+                <ArtworkTile
+                  artwork={TRENDING_ARTWORK}
+                  size={112}
+                  borderRadius={8}
+                  showRing={false}
+                />
+              )}
+              <View style={styles.trendingCopy}>
+                <Text style={styles.trendingLabel}>Playlist</Text>
+                <Text numberOfLines={2} style={styles.trendingName}>Top Trending</Text>
+                <Text numberOfLines={2} style={styles.trendingSubtitle}>
+                  Trending in India
+                  {trending && trending.length > 0 ? ` · ${trending.length} songs` : ''}
+                </Text>
+              </View>
+            </Pressable>
             {trending && trending.length > 0 ? (
               <Pressable
                 onPress={() => { playTrack(trending[0], trending); router.push('/player'); }}
@@ -459,7 +461,7 @@ export default function HomeScreen() {
                 <Ionicons name="play" size={22} color="#000" />
               </Pressable>
             ) : null}
-          </Pressable>
+          </View>
         )}
 
         {/* Popular albums */}
@@ -530,6 +532,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: spacing.lg,
     marginHorizontal: spacing.lg, padding: spacing.md,
     borderRadius: 8, backgroundColor: SPOTIFY.surface,
+  },
+  trendingInfo: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.lg,
   },
   trendingImage: {
     width: 112, height: 112, aspectRatio: 1, borderRadius: 8,
