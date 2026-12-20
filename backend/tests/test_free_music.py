@@ -123,6 +123,15 @@ class FreeMusicClientTests(unittest.TestCase):
         self.assertTrue(track["playable"])
         self.assertNotIn("Authorization", calls[0]["headers"])
 
+    def test_openverse_rejects_unknown_license_and_requests_allowed_licenses(self):
+        row = dict(OPENVERSE_PAYLOAD["results"][0], license="all-rights-reserved")
+        fetch, calls = make_fetch([("api.openverse.org/v1/audio", 200,
+                                    {"results": [row]})])
+        result = FreeMusicClient(fetch).search("openverse", "jazz", 10)
+        self.assertEqual(result["results"], [])
+        self.assertIn("license=", calls[0]["url"])
+        self.assertNotIn("sampling", calls[0]["url"])
+
     def test_openverse_oauth_when_env_set(self):
         os.environ["OPENVERSE_CLIENT_ID"] = "cid"
         os.environ["OPENVERSE_CLIENT_SECRET"] = "shh-secret"
@@ -148,6 +157,16 @@ class FreeMusicClientTests(unittest.TestCase):
         self.assertEqual(track["license"], "CC BY-NC 3.0")
         self.assertTrue(track["audioUrl"].endswith("Track%20One.mp3"))
         self.assertEqual(track["duration"], 201.5)
+
+    def test_musopen_does_not_infer_license_from_collection(self):
+        search = {"response": {"docs": [{
+            "identifier": "musopen-unknown", "title": "Unknown recording"}]}}
+        meta = {"metadata": {"title": "Unknown recording"},
+                "files": [{"name": "recording.mp3", "size": "100"}]}
+        fetch, _ = make_fetch([("advancedsearch", 200, search),
+                               ("metadata/musopen-unknown", 200, meta)])
+        result = FreeMusicClient(fetch).search("musopen", "recording", 10)
+        self.assertEqual(result["results"], [])
 
     def test_musopen_labels_public_domain(self):
         search = {"response": {"docs": [{
@@ -176,6 +195,13 @@ class FreeMusicClientTests(unittest.TestCase):
         self.assertEqual(track["duration"], 181.0)
         self.assertIn("Noncommercial", track["license"])
 
+    def test_ccmixter_rejects_unverified_license_url(self):
+        row = dict(CCMIXTER_PAYLOAD[0],
+                   license_url="https://example.org/terms")
+        fetch, _ = make_fetch([("ccmixter.org/api/query", 200, [row])])
+        result = FreeMusicClient(fetch).search("ccmixter", "remix", 10)
+        self.assertEqual(result["results"], [])
+
     def test_freesound_disabled_without_key_no_call(self):
         fetch, calls = make_fetch([])
         client = FreeMusicClient(fetch)
@@ -195,6 +221,15 @@ class FreeMusicClientTests(unittest.TestCase):
         self.assertEqual(calls[0]["headers"]["Authorization"],
                          "Token fs-key")
         self.assertNotIn("fs-key", str(result))
+
+    def test_freesound_rejects_unverified_license_url(self):
+        os.environ["FREESOUND_API_KEY"] = "fs-key"
+        row = dict(FREESOUND_PAYLOAD["results"][0],
+                   license="https://example.org/terms")
+        fetch, _ = make_fetch([("freesound.org/apiv2", 200,
+                                {"results": [row]})])
+        result = FreeMusicClient(fetch).search("freesound", "rain", 10)
+        self.assertEqual(result["results"], [])
 
     def test_napster_disabled_then_preview_only(self):
         fetch, calls = make_fetch([("api.napster.com", 200, NAPSTER_PAYLOAD)])
@@ -272,6 +307,21 @@ class FreeMusicRouteTests(unittest.TestCase):
         self.assertFalse(health["freesoundConfigured"])
         self.assertFalse(health["sevendigitalConfigured"])
         self.assertIn("freeMusic", health)
+
+    def test_expo_web_development_origin_can_call_api(self):
+        response = self.client.options(
+            "/api/free-music/search",
+            headers={
+                "Origin": "http://localhost:3000",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get("access-control-allow-origin"),
+                         "http://localhost:3000")
+        self.assertEqual(response.headers.get("access-control-allow-credentials"),
+                         "true")
 
     def test_search_routes(self):
         body = self.client.get(

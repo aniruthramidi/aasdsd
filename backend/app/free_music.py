@@ -77,6 +77,10 @@ SOURCE_LABELS = {
 }
 
 _AUDIO_EXTS = (".mp3", ".ogg", ".oga", ".m4a", ".opus", ".wav", ".flac")
+_CC_LICENSE_CODES = frozenset({
+    "by", "by-nc", "by-nc-nd", "by-nc-sa", "by-nd", "by-sa",
+})
+_OPENVERSE_LICENSE_CODES = tuple(sorted(_CC_LICENSE_CODES | {"cc0", "pdm"}))
 
 __all__ = [
     "CACHE_TTL_SECONDS", "FREE_SOURCES", "SOURCE_LABELS", "SOURCES",
@@ -189,19 +193,27 @@ def normalize_track(*, source: str, raw_id: Any, title: Any, artist: Any,
 
 
 def _cc_license_name(license_url: Optional[str]) -> Optional[str]:
-    """Human licence name from a creativecommons.org URL."""
+    """Return a recognized CC/public-domain label from an official URL."""
     if not license_url:
         return None
-    url = license_url.lower()
-    if "publicdomain/zero" in url or "/cc0" in url:
+    try:
+        parsed = urllib.parse.urlsplit(license_url)
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https") or parsed.hostname not in (
+            "creativecommons.org", "www.creativecommons.org"):
+        return None
+    path = parsed.path.lower().rstrip("/")
+    if path == "/publicdomain/zero/1.0":
         return "CC0 1.0 (public domain)"
-    if "publicdomain" in url:
-        return "Public domain"
-    match = re.search(r"licenses/([a-z-]+)/([0-9.]+)", url)
+    if path == "/publicdomain/mark/1.0":
+        return "Public Domain Mark 1.0"
+    match = re.fullmatch(
+        r"/licenses/(by|by-nc|by-nc-nd|by-nc-sa|by-nd|by-sa)/([0-9]+(?:\.[0-9]+)*)",
+        path,
+    )
     if match:
         return f"CC {match.group(1).upper()} {match.group(2)}"
-    if "creativecommons" in url:
-        return "Creative Commons"
     return None
 
 
@@ -417,6 +429,7 @@ class FreeMusicClient:
 
     def _search_openverse(self, query: str, limit: int) -> list[dict]:
         params = {"page_size": limit, "license_type": "all",
+                  "license": ",".join(_OPENVERSE_LICENSE_CODES),
                   "filter_dead": "true"}
         if query:
             params["q"] = query
@@ -428,20 +441,17 @@ class FreeMusicClient:
         for row in rows or []:
             if not isinstance(row, dict):
                 continue
-            license_code = _s(row.get("license"))
-            version = _s(row.get("license_version"))
-            license_name = None
-            if license_code:
-                license_name = ("CC0 (public domain)"
-                                if license_code.lower() == "cc0"
-                                else f"CC {license_code.upper()}"
-                                     + (f" {version}" if version else ""))
+            license_code = (_s(row.get("license")) or "").lower()
+            license_url = _http_url(row.get("license_url"))
+            license_name = _cc_license_name(license_url)
+            if license_code not in _OPENVERSE_LICENSE_CODES or not license_name:
+                continue
             duration_ms = _num(row.get("duration"))
             track = normalize_track(
                 source="openverse", raw_id=row.get("id"),
                 title=row.get("title"), artist=row.get("creator"),
                 audio_url=row.get("url"), license_name=license_name,
-                license_url=row.get("license_url"),
+                license_url=license_url,
                 source_url=row.get("foreign_landing_url"),
                 thumbnail=row.get("thumbnail"),
                 duration_seconds=(duration_ms / 1000
@@ -480,12 +490,8 @@ class FreeMusicClient:
         license_url = _first_str(metadata.get("licenseurl"),
                                  doc.get("licenseurl"))
         license_name = _cc_license_name(license_url)
-        if source == "musopen" and not license_name:
-            license_name = "Public domain (Musopen)"
-            license_url = license_url or \
-                "https://creativecommons.org/publicdomain/zero/1.0/"
         if not license_name:
-            return None  # only CC / public-domain items are playable
+            return None  # never infer a license from a collection name
         files = [f for f in payload.get("files") or []
                  if isinstance(f, dict) and _s(f.get("name"))
                  and str(f["name"]).lower().endswith(_AUDIO_EXTS)]
@@ -592,6 +598,10 @@ class FreeMusicClient:
             files.sort(key=lambda f: 0 if str(f["download_url"]).lower()
                        .endswith(".mp3") else 1)
             chosen = files[0]
+            license_url = _http_url(row.get("license_url"))
+            validated_license = _cc_license_name(license_url)
+            if not validated_license:
+                continue
             info = chosen.get("file_format_info") or {}
             track = normalize_track(
                 source="ccmixter", raw_id=row.get("upload_id"),
@@ -600,9 +610,8 @@ class FreeMusicClient:
                                   row.get("user_name")),
                 audio_url=chosen.get("download_url"),
                 license_name=_first_str(row.get("license_name"),
-                                        _cc_license_name(
-                                            _s(row.get("license_url")))),
-                license_url=row.get("license_url"),
+                                        validated_license),
+                license_url=license_url,
                 source_url=row.get("file_page_url"),
                 duration_seconds=info.get("ps") if isinstance(info, dict)
                 else None)
@@ -631,15 +640,17 @@ class FreeMusicClient:
                 continue
             previews = row.get("previews") or {}
             images = row.get("images") or {}
-            license_url = _s(row.get("license"))
+            license_url = _http_url(row.get("license"))
+            license_name = _cc_license_name(license_url)
+            if not license_name:
+                continue
             track = normalize_track(
                 source="freesound", raw_id=row.get("id"),
                 title=row.get("name"), artist=row.get("username"),
                 audio_url=_first_str(previews.get("preview-hq-mp3"),
                                      previews.get("preview-lq-mp3"),
                                      previews.get("preview-hq-ogg")),
-                license_name=_cc_license_name(license_url)
-                or "Creative Commons",
+                license_name=license_name,
                 license_url=license_url, source_url=row.get("url"),
                 thumbnail=_first_str(images.get("waveform_m"),
                                      images.get("spectral_m")),
