@@ -23,6 +23,10 @@ interface PlayerState {
   previewDurationMs: number;
   volume: number;
   setVolume: (volume: number) => void;
+  /** Epoch ms when the sleep timer pauses playback, or null when off. */
+  sleepTimerEndsAt: number | null;
+  sleepTimerMinutes: number | null;
+  setSleepTimer: (minutes: number | null) => void;
   /** Audio-mode state for Profile diagnostics (set by PreviewAudioPlayer). */
   audioModeInfo: string;
   setAudioModeInfo: (info: string) => void;
@@ -48,6 +52,13 @@ interface PlayerState {
 const REPEAT_CYCLE: RepeatMode[] = ['off', 'all', 'one'];
 const VOLUME_KEY = 'tunely.volume';
 let volumeSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let sleepTimer: ReturnType<typeof setTimeout> | null = null;
+/** Honest estimate: catalogue previews count 30s, full audio counts its length. */
+function estimatedPlayMs(track: Track): number {
+  return track.source === 'generated' || track.source === 'free'
+    ? track.durationMs
+    : 30_000;
+}
 function persistVolume(volume: number) {
   if (volumeSaveTimer) clearTimeout(volumeSaveTimer);
   volumeSaveTimer = setTimeout(() => {
@@ -103,6 +114,21 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   previewArtworkUrl: null,
   previewDurationMs: 30000,
   volume: 0.8,
+  sleepTimerEndsAt: null,
+  sleepTimerMinutes: null,
+  setSleepTimer: (minutes) => {
+    if (sleepTimer) clearTimeout(sleepTimer);
+    sleepTimer = null;
+    if (!minutes || minutes <= 0) {
+      set({ sleepTimerEndsAt: null, sleepTimerMinutes: null });
+      return;
+    }
+    sleepTimer = setTimeout(() => {
+      sleepTimer = null;
+      set({ sleepTimerEndsAt: null, sleepTimerMinutes: null, isPlaying: false });
+    }, minutes * 60_000);
+    set({ sleepTimerEndsAt: Date.now() + minutes * 60_000, sleepTimerMinutes: minutes });
+  },
   audioModeInfo: 'Not configured yet',
   setAudioModeInfo: (audioModeInfo) => set({ audioModeInfo }),
   setVolume: (volume) => {
@@ -118,7 +144,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const baseQueue = contextQueue && contextQueue.length > 0 ? contextQueue : get().queue;
     const existingIndex = baseQueue.findIndex((item) => item.id === track.id);
     const nextQueue = existingIndex >= 0 ? baseQueue : [track, ...baseQueue];
-    useLibraryStore.getState().recordPlayed(track.id);
+    useLibraryStore.getState().recordPlayed(track.id, estimatedPlayMs(track));
     // Cache so Recently Played can resolve real history later.
     useLibraryStore.getState().cacheRemoteTracks(nextQueue);
     set((state) => ({
@@ -165,7 +191,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return;
     }
     const nextTrack = queue[nextIndex];
-    useLibraryStore.getState().recordPlayed(nextTrack.id);
+    useLibraryStore.getState().recordPlayed(nextTrack.id, estimatedPlayMs(nextTrack));
     set((state) => ({
       ...trackPatch(nextTrack),
       queueIndex: nextIndex,
@@ -182,7 +208,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
     const prevIndex = queueIndex > 0 ? queueIndex - 1 : queue.length - 1;
     const prevTrack = queue[prevIndex];
-    useLibraryStore.getState().recordPlayed(prevTrack.id);
+    useLibraryStore.getState().recordPlayed(prevTrack.id, estimatedPlayMs(prevTrack));
     set((state) => ({
       ...trackPatch(prevTrack),
       queueIndex: prevIndex,

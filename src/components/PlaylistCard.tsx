@@ -21,7 +21,7 @@ export function PlaylistCard({ playlist, width = 152, onPress }: PlaylistCardPro
       accessibilityRole="button"
       accessibilityLabel={`Open playlist ${playlist.title}`}
     >
-      <ArtworkTile artwork={playlist.artwork} size={width} borderRadius={radii.lg} thumbnailUrl={playlist.thumbnailUrl} />
+      <ArtworkTile artwork={playlist.artwork} size={width} borderRadius={radii.xl} thumbnailUrl={playlist.thumbnailUrl} />
       <View style={styles.copy}>
         <Text numberOfLines={1} style={styles.title}>
           {playlist.title}

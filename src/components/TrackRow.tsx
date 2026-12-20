@@ -77,7 +77,7 @@ export function TrackRow({
       {track.thumbnailUrl ? (
         <Image source={{ uri: squareArtworkUrl(track.thumbnailUrl, 192) }} style={styles.thumb} resizeMode="cover" />
       ) : (
-        <ArtworkTile artwork={track.artwork} size={48} borderRadius={10} showRing={false} />
+        <ArtworkTile artwork={track.artwork} size={50} borderRadius={14} showRing={false} />
       )}
 
       <View style={styles.meta}>
@@ -123,7 +123,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm + 2,
     paddingHorizontal: spacing.lg,
     gap: spacing.md,
-    borderRadius: radii.md,
+    borderRadius: radii.lg,
   },
   rowActive: {
     backgroundColor: 'rgba(255,255,255,0.07)',
@@ -141,7 +141,7 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontVariant: ['tabular-nums'],
   },
-  thumb: { width: 48, height: 48, aspectRatio: 1, borderRadius: 10 },
+  thumb: { width: 50, height: 50, aspectRatio: 1, borderRadius: 14 },
   meta: {
     flex: 1,
     gap: 2,

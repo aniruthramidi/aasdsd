@@ -1,26 +1,26 @@
 export const colors = {
-  bg: '#000000',
-  surface: '#1C1C1E',
-  surfaceElevated: '#2C2C2E',
-  surfacePressed: '#3A3A3C',
-  border: '#38383A',
+  bg: '#0A0E0B',
+  surface: 'rgba(255,255,255,0.07)',
+  surfaceElevated: 'rgba(255,255,255,0.11)',
+  surfacePressed: 'rgba(255,255,255,0.16)',
+  border: 'rgba(255,255,255,0.16)',
   borderSubtle: 'rgba(255, 255, 255, 0.10)',
 
   textPrimary: '#FFFFFF',
   textSecondary: 'rgba(235, 235, 245, 0.65)',
   textMuted: 'rgba(235, 235, 245, 0.45)',
 
-  // Apple-style: white primary actions, system blue accent (no green).
-  accent: '#0A84FF',
-  accentMuted: 'rgba(10, 132, 255, 0.16)',
-  accentText: '#FFFFFF',
+  // Tunely green accent, retained across the glass redesign.
+  accent: '#1DB954',
+  accentMuted: 'rgba(29, 185, 84, 0.18)',
+  accentText: '#04150A',
   secondary: '#BF5AF2',
   secondaryMuted: 'rgba(191, 90, 242, 0.16)',
   danger: '#FF453A',
   warning: '#FF9F0A',
 
-  tabBar: 'rgba(28, 28, 30, 0.92)',
-  miniPlayer: 'rgba(44, 44, 46, 0.95)',
+  tabBar: 'rgba(18, 24, 20, 0.72)',
+  miniPlayer: 'rgba(24, 32, 27, 0.78)',
   overlay: 'rgba(0, 0, 0, 0.72)',
 } as const;
 
@@ -38,7 +38,8 @@ export const radii = {
   sm: 8,
   md: 12,
   lg: 16,
-  xl: 22,
+  xl: 24,
+  glass: 28,
   pill: 999,
 } as const;
 
@@ -82,4 +83,16 @@ export const typography = {
     fontWeight: '600' as const,
     letterSpacing: 0.3,
   },
+} as const;
+
+/** Original Liquid-Glass-inspired surface tokens for Tunely. */
+export const glass = {
+  fill: 'rgba(255, 255, 255, 0.08)',
+  fillStrong: 'rgba(255, 255, 255, 0.13)',
+  fillSoft: 'rgba(255, 255, 255, 0.05)',
+  border: 'rgba(255, 255, 255, 0.18)',
+  borderSoft: 'rgba(255, 255, 255, 0.11)',
+  highlight: 'rgba(255, 255, 255, 0.28)',
+  shadow: '#000000',
+  blurIntensity: 42,
 } as const;

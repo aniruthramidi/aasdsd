@@ -114,6 +114,13 @@ function RootNavigator() {
           }}
         />
         <Stack.Screen
+          name="wrapped"
+          options={{
+            animation: 'slide_from_bottom',
+            contentStyle: { backgroundColor: colors.bg },
+          }}
+        />
+        <Stack.Screen
           name="player"
           options={{
             presentation: 'modal',

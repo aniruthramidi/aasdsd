@@ -22,6 +22,8 @@ interface PersistedLibrary {
   freeTrackIds?: string[];
   /** Track details for liked/playlist/recent ids, so they render offline. */
   tracks: Track[];
+  playCounts?: Record<string, number>;
+  estimatedListeningMs?: number;
 }
 
 interface LibraryState {
@@ -32,6 +34,9 @@ interface LibraryState {
   generatedTrackIds: string[];
   /** Saved Free Music tracks (ids into remoteTracksById), newest first. */
   freeTrackIds: string[];
+  /** Local listening stats for Tunely Wrapped (real plays on this device). */
+  playCounts: Record<string, number>;
+  estimatedListeningMs: number;
   /** Catalogue playlists/tracks seen this session, for detail screens. */
   remotePlaylists: Playlist[];
   remoteTracksById: Record<string, Track>;
@@ -47,7 +52,7 @@ interface LibraryState {
   /** Save a Free Music track to the Library's Free list (persisted). */
   saveFreeTrack: (track: Track) => void;
   removeFreeTrack: (trackId: string) => void;
-  recordPlayed: (trackId: string) => void;
+  recordPlayed: (trackId: string, estimatedMs?: number) => void;
   createPlaylist: (title: string, description?: string) => Playlist;
   addTrackToPlaylist: (playlistId: string, trackId: string) => void;
   removeTrackFromPlaylist: (playlistId: string, trackId: string) => void;
@@ -81,6 +86,7 @@ function schedulePersist(): void {
       ...state.recentTrackIds,
       ...state.generatedTrackIds,
       ...state.freeTrackIds,
+      ...Object.keys(state.playCounts),
       ...state.playlists.flatMap((pl) => pl.trackIds),
     ]);
     const tracks = [...neededIds]
@@ -93,6 +99,8 @@ function schedulePersist(): void {
       recentTrackIds: state.recentTrackIds,
       generatedTrackIds: state.generatedTrackIds,
       freeTrackIds: state.freeTrackIds,
+      playCounts: state.playCounts,
+      estimatedListeningMs: state.estimatedListeningMs,
       tracks,
     };
     void setSecureItem(LIBRARY_KEY, JSON.stringify(payload)).catch(() => {});
@@ -116,6 +124,18 @@ function parsePersisted(raw: string | null): PersistedLibrary | null {
       recentTrackIds: strings(parsed.recentTrackIds),
       generatedTrackIds: strings(parsed.generatedTrackIds),
       freeTrackIds: strings(parsed.freeTrackIds),
+      playCounts: parsed.playCounts && typeof parsed.playCounts === 'object'
+        ? Object.fromEntries(
+            Object.entries(parsed.playCounts).filter(
+              (entry): entry is [string, number] =>
+                typeof entry[1] === 'number' && Number.isFinite(entry[1]) && entry[1] > 0,
+            ),
+          )
+        : {},
+      estimatedListeningMs:
+        typeof parsed.estimatedListeningMs === 'number' && parsed.estimatedListeningMs > 0
+          ? parsed.estimatedListeningMs
+          : 0,
       tracks: Array.isArray(parsed.tracks)
         ? parsed.tracks.filter(
             (track): track is Track =>
@@ -134,6 +154,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   recentTrackIds: [],
   generatedTrackIds: [],
   freeTrackIds: [],
+  playCounts: {},
+  estimatedListeningMs: 0,
   remotePlaylists: [],
   remoteTracksById: {},
 
@@ -174,6 +196,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
                   (id) => !state.freeTrackIds.includes(id),
                 ),
               ],
+              playCounts: Object.fromEntries(
+                [...new Set([...Object.keys(state.playCounts), ...Object.keys(saved.playCounts ?? {})])]
+                  .map((id) => [id, Math.max(state.playCounts[id] ?? 0, saved.playCounts?.[id] ?? 0)]),
+              ),
+              estimatedListeningMs: Math.max(
+                state.estimatedListeningMs,
+                saved.estimatedListeningMs ?? 0,
+              ),
               remoteTracksById,
             };
           });
@@ -210,6 +240,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       ...state.likedTrackIds,
       ...state.generatedTrackIds,
       ...state.freeTrackIds,
+      ...Object.keys(state.playCounts),
       ...state.playlists.flatMap((pl) => pl.trackIds),
     ]);
     if (tracks.some((track) => needed.has(track.id))) schedulePersist();
@@ -275,10 +306,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     schedulePersist();
   },
 
-  recordPlayed: (trackId) => {
+  recordPlayed: (trackId, estimatedMs = 30_000) => {
     set((state) => {
       const next = [trackId, ...state.recentTrackIds.filter((id) => id !== trackId)];
-      return { recentTrackIds: next.slice(0, 12) };
+      return {
+        recentTrackIds: next.slice(0, 12),
+        playCounts: { ...state.playCounts, [trackId]: (state.playCounts[trackId] ?? 0) + 1 },
+        estimatedListeningMs: state.estimatedListeningMs + Math.max(0, estimatedMs),
+      };
     });
     schedulePersist();
   },
@@ -345,6 +380,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       recentTrackIds: [],
       generatedTrackIds: [],
       freeTrackIds: [],
+      playCounts: {},
+      estimatedListeningMs: 0,
     });
     schedulePersist();
   },

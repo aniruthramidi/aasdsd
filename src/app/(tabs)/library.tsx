@@ -9,6 +9,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArtworkTile } from '@/components/ArtworkTile';
 import { EmptyState } from '@/components/EmptyState';
 import { TrackRow } from '@/components/TrackRow';
+import { WrappedCard } from '@/components/WrappedCard';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
 import type { Playlist, Track } from '@/types/music';
@@ -82,6 +83,8 @@ export default function LibraryScreen() {
           </Pressable>
         </View>
       </View>
+
+      <View style={styles.wrappedWrap}><WrappedCard /></View>
 
       <Pressable onPress={() => router.push('/create-ai-song')}
         style={({ pressed }) => [styles.createAiCard, pressed && styles.pressed]}
@@ -264,12 +267,12 @@ const styles = StyleSheet.create({
   createAiCard: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.md,
     marginHorizontal: spacing.xl, marginBottom: spacing.md,
-    padding: spacing.lg, borderRadius: radii.lg,
+    padding: spacing.lg, borderRadius: radii.glass,
     backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.borderSubtle,
   },
   freeMusicIcon: { backgroundColor: '#1DB954' },
   createAiIcon: {
-    width: 44, height: 44, borderRadius: 12, backgroundColor: colors.secondary,
+    width: 44, height: 44, borderRadius: 22, backgroundColor: colors.secondary,
     alignItems: 'center', justifyContent: 'center',
   },
   createAiCopy: { flex: 1, gap: 2 },
@@ -302,13 +305,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
   },
   modalCard: {
-    backgroundColor: colors.surfaceElevated, borderRadius: radii.xl, padding: spacing.xl,
+    backgroundColor: 'rgba(28,36,31,0.96)', borderRadius: radii.glass, padding: spacing.xl,
     borderWidth: 1, borderColor: colors.border, gap: spacing.md,
   },
   modalTitle: { ...typography.title, color: colors.textPrimary },
   modalSubtitle: { ...typography.body, color: colors.textSecondary, marginTop: -spacing.xs },
   modalInput: {
-    backgroundColor: colors.surface, borderRadius: radii.md, borderWidth: 1,
+    backgroundColor: colors.surface, borderRadius: radii.lg, borderWidth: 1,
     borderColor: colors.border, paddingHorizontal: spacing.md,
     paddingVertical: spacing.md, color: colors.textPrimary, ...typography.body,
   },
@@ -324,5 +327,6 @@ const styles = StyleSheet.create({
     minWidth: 96, alignItems: 'center',
   },
   modalConfirmText: { ...typography.subtitle, color: colors.accentText, fontWeight: '700' },
+  wrappedWrap: { marginBottom: spacing.md, marginHorizontal: spacing.md },
   pressed: { opacity: 0.85 },
 });

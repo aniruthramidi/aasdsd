@@ -111,7 +111,7 @@ struct HomeView: View {
                 ForEach(quickPicks) { item in
                     itemLink(item) {
                         HStack(spacing: 8) {
-                            ArtworkView(url: item.thumbnailURL, cornerRadius: 4)
+                            ArtworkView(url: item.thumbnailURL, cornerRadius: 14)
                                 .frame(width: 56, height: 56)
                             Text(item.title)
                                 .font(.footnote.weight(.bold))
@@ -121,7 +121,7 @@ struct HomeView: View {
                             Spacer(minLength: 0)
                         }
                         .padding(.trailing, 8)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .contentShape(Rectangle())
                     }
                 }
@@ -152,7 +152,7 @@ struct HomeView: View {
 
     private func squareCard(_ item: Track, size: CGFloat = 156) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            ArtworkView(url: item.thumbnailURL, cornerRadius: 8)
+            ArtworkView(url: item.thumbnailURL, cornerRadius: 20)
                 .frame(width: size, height: size)
             Text(item.title)
                 .font(.subheadline.weight(.semibold))
@@ -280,7 +280,7 @@ struct HomeView: View {
 
     private func trendingCard(tracks: [Track]) -> some View {
         HStack(spacing: 16) {
-            ArtworkView(url: tracks.first?.thumbnailURL, cornerRadius: 8)
+            ArtworkView(url: tracks.first?.thumbnailURL, cornerRadius: 20)
                 .frame(width: 112, height: 112)
             VStack(alignment: .leading, spacing: 4) {
                 Text("PLAYLIST")
@@ -309,7 +309,7 @@ struct HomeView: View {
             .accessibilityLabel("Play Top Trending")
         }
         .padding(12)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .contentShape(Rectangle())
     }
 

@@ -19,13 +19,14 @@ import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-na
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArtworkTile } from '@/components/ArtworkTile';
 import { EmptyState } from '@/components/EmptyState';
+import { Glass } from '@/components/Glass';
 import { TrackRow } from '@/components/TrackRow';
 import { YouTubeEmbedPlayer } from '@/components/YouTubeEmbedPlayer';
 import { tunelyApi, type MusicBrainzEnrichment } from '@/services/api';
 import { highResArtwork } from '@/services/preview';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
-import { colors, spacing, typography } from '@/theme/tokens';
+import { colors, glass, spacing, typography } from '@/theme/tokens';
 import { formatDuration } from '@/utils/format';
 
 // MusicBrainz enrichment per track id (null = looked up, no data / failed,
@@ -54,6 +55,10 @@ export default function PlayerModal() {
   const cycleRepeat = usePlayerStore((s) => s.cycleRepeat);
   const volume = usePlayerStore((s) => s.volume);
   const setVolume = usePlayerStore((s) => s.setVolume);
+  const sleepTimerEndsAt = usePlayerStore((s) => s.sleepTimerEndsAt);
+  const sleepTimerMinutes = usePlayerStore((s) => s.sleepTimerMinutes);
+  const setSleepTimer = usePlayerStore((s) => s.setSleepTimer);
+  const queueIndex = usePlayerStore((s) => s.queueIndex);
 
   const isLiked = useLibraryStore((s) => (currentTrack ? s.likedTrackIds.includes(currentTrack.id) : false));
   const toggleLike = useLibraryStore((s) => s.toggleLike);
@@ -62,6 +67,7 @@ export default function PlayerModal() {
   const [barWidth, setBarWidth] = useState(0);
   const [showQueue, setShowQueue] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
+  const [showSleep, setShowSleep] = useState(false);
   // Width in a ref (not state) so the responder never reads a stale 0, and
   // the track/fill/thumb are pointerEvents="none" so locationX is always
   // relative to the full-width hit area: tap anywhere sets the volume.
@@ -238,11 +244,11 @@ export default function PlayerModal() {
             {squareArtwork ? (
               <Image
                 source={{ uri: squareArtwork }}
-                style={{ width: artworkSize, height: artworkSize, borderRadius: 12, backgroundColor: '#111' }}
+                style={{ width: artworkSize, height: artworkSize, borderRadius: 24, backgroundColor: '#111' }}
                 resizeMode="cover"
               />
             ) : (
-              <ArtworkTile artwork={currentTrack.artwork} size={artworkSize} borderRadius={12} thumbnailUrl={currentTrack.thumbnailUrl} />
+              <ArtworkTile artwork={currentTrack.artwork} size={artworkSize} borderRadius={24} thumbnailUrl={currentTrack.thumbnailUrl} />
             )}
           </Animated.View>
 
@@ -293,6 +299,7 @@ export default function PlayerModal() {
             </View>
           ) : null}
 
+          <Glass style={styles.controlCard}>
           <View style={styles.progressSection}>
             <Pressable
               onLayout={onBarLayout}
@@ -360,6 +367,8 @@ export default function PlayerModal() {
               <Ionicons name="volume-high" size={20} color="rgba(255,255,255,0.75)" />
             </Pressable>
           </View>
+
+          </Glass>
 
           {/* No YouTube video screen by default: square artwork + 30s
               preview. The official embed appears, fully visible, only
@@ -456,6 +465,18 @@ export default function PlayerModal() {
               />
             </Pressable>
             <Pressable
+              onPress={() => setShowSleep((v) => !v)}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel="Sleep timer"
+            >
+              <Ionicons
+                name="moon"
+                size={25}
+                color={sleepTimerEndsAt ? colors.accent : 'rgba(255,255,255,0.85)'}
+              />
+            </Pressable>
+            <Pressable
               onPress={() => {
                 setShowQueue((v) => !v);
                 setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 250);
@@ -467,6 +488,37 @@ export default function PlayerModal() {
               <Ionicons name="list" size={28} color={showQueue ? colors.accent : 'rgba(255,255,255,0.85)'} />
             </Pressable>
           </View>
+
+          {showSleep ? (
+            <Glass style={styles.sleepPanel}>
+              <Text style={styles.sleepTitle}>
+                Sleep timer{sleepTimerEndsAt
+                  ? ` · pauses in ${sleepTimerMinutes} min`
+                  : ''}
+              </Text>
+              <View style={styles.sleepChips}>
+                {[5, 10, 15, 30].map((minutes) => (
+                  <Pressable
+                    key={minutes}
+                    onPress={() => setSleepTimer(minutes)}
+                    style={({ pressed }) => [styles.sleepChip, pressed && styles.pressedChip]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Sleep timer ${minutes} minutes`}
+                  >
+                    <Text style={styles.sleepChipText}>{minutes} min</Text>
+                  </Pressable>
+                ))}
+                <Pressable
+                  onPress={() => setSleepTimer(null)}
+                  style={({ pressed }) => [styles.sleepChip, pressed && styles.pressedChip]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Turn sleep timer off"
+                >
+                  <Text style={styles.sleepChipText}>Off</Text>
+                </Pressable>
+              </View>
+            </Glass>
+          ) : null}
 
           {mbLoading ? (
             <View style={styles.mbSection}>
@@ -521,12 +573,14 @@ export default function PlayerModal() {
           ) : null}
 
           {showQueue && queue.length > 0 ? (
-            <View style={styles.queueSection}>
-              <Text style={styles.queueHeading}>Up Next ({queue.length})</Text>
+            <Glass style={styles.queueSection}>
+              <Text style={styles.queueHeading}>
+                Up Next · {Math.max(0, queue.length - queueIndex - 1)} after this
+              </Text>
               {queue.map((track, index) => (
                 <TrackRow key={track.id} track={track} index={index} contextQueue={queue} showIndex openPlayer={false} />
               ))}
-            </View>
+            </Glass>
           ) : null}
         </ScrollView>
       </SafeAreaView>
@@ -569,7 +623,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md, paddingVertical: spacing.sm,
   },
   menuText: { ...typography.caption, color: '#fff', fontWeight: '600' },
-  progressSection: { paddingHorizontal: spacing.xxl, marginTop: spacing.xl },
+  progressSection: { paddingHorizontal: spacing.lg },
   progressHit: { paddingVertical: spacing.sm },
   progressTrack: {
     height: 5, borderRadius: 3,
@@ -578,13 +632,17 @@ const styles = StyleSheet.create({
   progressFill: { height: '100%', borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.9)' },
   timeRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 },
   timeText: { fontSize: 12, color: 'rgba(255,255,255,0.55)', fontVariant: ['tabular-nums'] },
+  controlCard: {
+    marginHorizontal: spacing.lg, marginTop: spacing.xl,
+    paddingVertical: spacing.lg,
+  },
   controlsRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 56, marginTop: spacing.xl,
+    paddingHorizontal: 44, marginTop: spacing.lg,
   },
   volumeRow: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.md,
-    paddingHorizontal: spacing.xxl, marginTop: 40,
+    paddingHorizontal: spacing.lg, marginTop: spacing.xl,
   },
   volumeHit: { flex: 1, paddingVertical: spacing.lg, justifyContent: 'center' },
   volumeTrack: {
@@ -600,12 +658,13 @@ const styles = StyleSheet.create({
   volumeFill: { height: '100%', borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.9)' },
   bottomRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    gap: 72, marginTop: spacing.xl,
+    gap: 56, marginTop: spacing.xl,
   },
   fullSongButton: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm,
     alignSelf: 'center', marginTop: spacing.xl,
-    backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 999,
+    backgroundColor: glass.fillStrong, borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border,
     paddingHorizontal: spacing.xl, paddingVertical: spacing.md,
   },
   fullSongText: { ...typography.caption, color: '#fff', fontWeight: '700', fontSize: 15 },
@@ -622,8 +681,9 @@ const styles = StyleSheet.create({
   errorAction: { ...typography.caption, color: colors.accent, fontWeight: '700' },
   mbSection: {
     marginTop: spacing.xxl, marginHorizontal: spacing.xxl, gap: spacing.sm,
-    padding: spacing.lg, borderRadius: 16,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    padding: spacing.lg, borderRadius: 28,
+    backgroundColor: glass.fill,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: glass.borderSoft,
   },
   mbHeading: { ...typography.section, color: '#fff', marginBottom: spacing.xs },
   mbText: { ...typography.caption, color: 'rgba(255,255,255,0.88)', lineHeight: 18 },
@@ -641,9 +701,25 @@ const styles = StyleSheet.create({
     ...typography.caption, color: 'rgba(255,255,255,0.55)',
     fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6,
   },
-  queueSection: { marginTop: spacing.xxl, gap: spacing.xs },
+  sleepPanel: {
+    marginTop: spacing.xl, marginHorizontal: spacing.xxl,
+    padding: spacing.lg, gap: spacing.md,
+  },
+  sleepTitle: { ...typography.subtitle, color: '#fff' },
+  sleepChips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  sleepChip: {
+    paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderRadius: 999,
+    backgroundColor: glass.fillStrong,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: glass.borderSoft,
+  },
+  sleepChipText: { ...typography.caption, color: '#fff', fontWeight: '700' },
+  pressedChip: { opacity: 0.8 },
+  queueSection: {
+    marginTop: spacing.xxl, marginHorizontal: spacing.lg,
+    paddingVertical: spacing.lg, gap: spacing.xs,
+  },
   queueHeading: {
     ...typography.section, color: '#fff',
-    paddingHorizontal: spacing.xl, marginBottom: spacing.xs,
+    paddingHorizontal: spacing.lg, marginBottom: spacing.xs,
   },
 });

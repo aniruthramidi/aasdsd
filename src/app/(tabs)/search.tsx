@@ -208,7 +208,7 @@ function ResultRow({ result, onPress }: { result: ApiSearchResult; onPress: () =
       ) : (
         <ArtworkTile
           artwork={{ primary: '#163A3E', secondary: '#0A84FF', glow: '#536DFE', icon }}
-          size={48} borderRadius={result.type === 'artist' ? 24 : 10} showRing={false} />
+          size={52} borderRadius={result.type === 'artist' ? 26 : 14} showRing={false} />
       )}
       <View style={styles.resultMeta}>
         <Text numberOfLines={1} style={styles.resultTitle}>{result.title}</Text>
@@ -223,7 +223,7 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.bg },
   searchBoxWrapper: { paddingHorizontal: spacing.lg, marginBottom: spacing.md },
   searchBox: {
-    height: 48, borderRadius: radii.lg, backgroundColor: colors.surfaceElevated,
+    height: 54, borderRadius: radii.xl, backgroundColor: colors.surface,
     borderWidth: 1, borderColor: colors.borderSubtle, flexDirection: 'row',
     alignItems: 'center', paddingHorizontal: spacing.md, gap: spacing.sm,
   },
@@ -250,7 +250,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: spacing.md,
     paddingHorizontal: spacing.lg, paddingVertical: spacing.sm + 2,
   },
-  resultThumb: { width: 48, height: 48, aspectRatio: 1, borderRadius: 10 },
+  resultThumb: { width: 52, height: 52, aspectRatio: 1, borderRadius: 14 },
   resultThumbRound: { borderRadius: 24 },
   resultMeta: { flex: 1, gap: 2 },
   resultTitle: { ...typography.subtitle, color: colors.textPrimary },

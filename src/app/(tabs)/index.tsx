@@ -7,6 +7,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArtworkTile } from '@/components/ArtworkTile';
+import { Glass } from '@/components/Glass';
 import { SkeletonRows } from '@/components/Skeleton';
 import {
   TRENDING_PLAYLIST_ID, tunelyApi, type MovieHits,
@@ -15,7 +16,7 @@ import { useLibraryStore } from '@/stores/useLibraryStore';
 import { useOnboardingStore } from '@/stores/useOnboardingStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { useBackendUrl } from '@/stores/useSettingsStore';
-import { spacing } from '@/theme/tokens';
+import { colors, glass, spacing } from '@/theme/tokens';
 import type { Album, Playlist, Track } from '@/types/music';
 import { squareArtworkUrl } from '@/utils/artwork';
 
@@ -215,15 +216,20 @@ export default function HomeScreen() {
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
     >
-      {thumbnailUrl ? (
-        <Image
-          source={{ uri: squareArtworkUrl(thumbnailUrl, size * 2) }}
-          style={[styles.squareImage, { width: size, height: size }]}
-          resizeMode="cover"
-        />
-      ) : (
-        <ArtworkTile artwork={DISC_ARTWORK} size={size} borderRadius={8} showRing={false} />
-      )}
+      <View style={[styles.squareWrap, { width: size, height: size }]}>
+        {thumbnailUrl ? (
+          <Image
+            source={{ uri: squareArtworkUrl(thumbnailUrl, size * 2) }}
+            style={[styles.squareImage, { width: size, height: size }]}
+            resizeMode="cover"
+          />
+        ) : (
+          <ArtworkTile artwork={DISC_ARTWORK} size={size} borderRadius={20} showRing={false} />
+        )}
+        <View style={styles.cardPlayBadge} pointerEvents="none">
+          <Ionicons name="play" size={15} color={colors.accentText} />
+        </View>
+      </View>
       <Text numberOfLines={2} style={styles.cardTitle}>{title}</Text>
       <Text numberOfLines={1} style={styles.cardSubtitle}>{subtitle}</Text>
     </Pressable>
@@ -301,7 +307,16 @@ export default function HomeScreen() {
           </Pressable>
         </View>
 
-        <Text style={styles.greeting}>{greeting}</Text>
+        <Glass style={styles.heroCard}>
+          <View style={styles.heroGlow} pointerEvents="none" />
+          <Text style={styles.heroEyebrow}>TUNELY</Text>
+          <Text style={styles.greeting}>{greeting}</Text>
+          <Text style={styles.heroSubtitle}>
+            {favouriteArtists.length > 0
+              ? `Picked around ${favouriteArtists.slice(0, 2).map((a) => a.name).join(' & ')}`
+              : 'Your music, beautifully in glass.'}
+          </Text>
+        </Glass>
 
         {/* 2-column quick-pick grid */}
         {quickPicks.length > 0 ? (
@@ -475,39 +490,53 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: SPOTIFY.bg },
+  safeArea: { flex: 1, backgroundColor: colors.bg },
   listContent: { paddingBottom: 190 },
   topRow: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
     paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.lg,
   },
   avatar: {
-    width: 34, height: 34, borderRadius: 17, backgroundColor: SPOTIFY.avatar,
+    width: 38, height: 38, borderRadius: 19, backgroundColor: colors.accentMuted,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border,
     alignItems: 'center', justifyContent: 'center', marginRight: spacing.xs,
   },
   avatarText: { color: '#fff', fontSize: 13, fontWeight: '700' },
   chip: {
-    paddingHorizontal: 14, paddingVertical: 7, borderRadius: 999,
-    backgroundColor: SPOTIFY.card,
+    paddingHorizontal: 16, paddingVertical: 9, borderRadius: 999,
+    backgroundColor: glass.fill,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: glass.borderSoft,
   },
-  chipActive: { backgroundColor: '#fff' },
+  chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   chipText: { color: '#fff', fontSize: 13, fontWeight: '600' },
-  chipTextActive: { color: '#000' },
-  greeting: {
-    fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.5,
-    color: '#fff', paddingHorizontal: spacing.lg, marginBottom: spacing.lg,
+  chipTextActive: { color: colors.accentText },
+  heroCard: {
+    marginHorizontal: spacing.lg, marginBottom: spacing.lg,
+    padding: spacing.xl, gap: 4,
   },
+  heroGlow: {
+    position: 'absolute', right: -40, top: -60, width: 170, height: 170,
+    borderRadius: 85, backgroundColor: 'rgba(29,185,84,0.28)',
+  },
+  heroEyebrow: {
+    color: colors.accent, fontSize: 11, fontWeight: '800', letterSpacing: 2.5,
+  },
+  greeting: {
+    fontSize: 30, lineHeight: 36, fontWeight: '800', letterSpacing: -0.6, color: '#fff',
+  },
+  heroSubtitle: { color: SPOTIFY.textSecondary, fontSize: 14, lineHeight: 19 },
   quickGrid: {
     flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm,
     paddingHorizontal: spacing.lg,
   },
   quickCard: {
     flexBasis: '48.5%', flexGrow: 1, flexDirection: 'row', alignItems: 'center',
-    gap: spacing.sm, backgroundColor: SPOTIFY.card, borderRadius: 6,
-    overflow: 'hidden', minHeight: 56,
+    gap: spacing.sm, backgroundColor: glass.fill, borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: glass.borderSoft,
+    overflow: 'hidden', minHeight: 60,
   },
-  quickCardPressed: { backgroundColor: SPOTIFY.cardPressed },
-  quickThumb: { width: 56, height: 56, aspectRatio: 1, backgroundColor: SPOTIFY.surface },
+  quickCardPressed: { backgroundColor: glass.fillStrong },
+  quickThumb: { width: 60, height: 60, aspectRatio: 1, backgroundColor: SPOTIFY.surface },
   quickTitle: {
     flex: 1, color: '#fff', fontSize: 13, lineHeight: 17, fontWeight: '700',
     paddingRight: spacing.sm,
@@ -518,7 +547,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.xxl, marginBottom: spacing.md,
   },
   carouselContent: { paddingHorizontal: spacing.lg },
-  squareImage: { aspectRatio: 1, borderRadius: 8, backgroundColor: SPOTIFY.surface },
+  squareImage: { aspectRatio: 1, borderRadius: 20, backgroundColor: SPOTIFY.surface },
   cardTitle: {
     color: '#fff', fontSize: 14, lineHeight: 18, fontWeight: '600', marginTop: spacing.sm,
   },
@@ -529,10 +558,11 @@ const styles = StyleSheet.create({
   trendingCard: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.lg,
     marginHorizontal: spacing.lg, padding: spacing.md,
-    borderRadius: 8, backgroundColor: SPOTIFY.surface,
+    borderRadius: 28, backgroundColor: glass.fill,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: glass.borderSoft,
   },
   trendingImage: {
-    width: 112, height: 112, aspectRatio: 1, borderRadius: 8,
+    width: 112, height: 112, aspectRatio: 1, borderRadius: 20,
     backgroundColor: SPOTIFY.card,
   },
   trendingCopy: { flex: 1, gap: 2 },
@@ -550,9 +580,19 @@ const styles = StyleSheet.create({
   errorCard: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.md,
     marginHorizontal: spacing.lg, padding: spacing.lg,
-    backgroundColor: SPOTIFY.surface, borderRadius: 8,
+    backgroundColor: glass.fill, borderRadius: 24,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: glass.borderSoft,
   },
   errorText: { color: SPOTIFY.textSecondary, fontSize: 14, flex: 1 },
   skeletonPad: { paddingHorizontal: spacing.lg },
-  pressed: { opacity: 0.8 },
+  squareWrap: { borderRadius: 20, overflow: 'hidden' },
+  cardPlayBadge: {
+    position: 'absolute', right: 10, bottom: 10, width: 34, height: 34,
+    borderRadius: 17, backgroundColor: colors.accent,
+    alignItems: 'center', justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border,
+    shadowColor: '#000', shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.4, shadowRadius: 10, elevation: 6,
+  },
+  pressed: { opacity: 0.85, transform: [{ scale: 0.99 }] },
 });

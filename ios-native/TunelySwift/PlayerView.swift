@@ -20,7 +20,7 @@ struct PlayerView: View {
                 if let track = player.current {
                     VStack(spacing: 20) {
                         // Square artwork.
-                        ArtworkView(url: track.thumbnailURL, cornerRadius: 16)
+                        ArtworkView(url: track.thumbnailURL, cornerRadius: 24)
                             .frame(maxWidth: 420)
                             .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
 
@@ -60,7 +60,7 @@ struct PlayerView: View {
                                 }
                             )
                             .aspectRatio(16 / 9, contentMode: .fit)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                             .overlay {
                                 if let embedError {
                                     VStack(spacing: 10) {
@@ -363,7 +363,7 @@ struct PlayerView: View {
             .padding(18)
             .background(
                 Theme.surface,
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                in: RoundedRectangle(cornerRadius: 24, style: .continuous)
             )
         }
     }

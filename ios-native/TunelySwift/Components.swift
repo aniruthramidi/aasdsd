@@ -1,22 +1,43 @@
 import SwiftUI
 
 /// Colours matching the Expo app's theme (`src/theme/tokens.ts`):
-/// black background, dark surfaces, system-blue accent.
+/// deep green-black background, translucent glass surfaces, Tunely green.
 enum Theme {
-    static let background = Color(red: 0.07, green: 0.07, blue: 0.07)       // #121212 (Spotify home)
+    static let background = Color(red: 0.04, green: 0.055, blue: 0.043)    // #0A0E0B
     static let spotifyGreen = Color(red: 0.11, green: 0.73, blue: 0.33)     // #1DB954, active/play only
     static let card = Color(red: 0.16, green: 0.16, blue: 0.16)             // #2A2A2A
     static let surface = Color(red: 0.11, green: 0.11, blue: 0.12)        // #1C1C1E
     static let surfaceElevated = Color(red: 0.17, green: 0.17, blue: 0.18) // #2C2C2E
-    static let accent = Color(red: 0.04, green: 0.52, blue: 1.0)           // #0A84FF
+    static let accent = spotifyGreen                                       // #1DB954
     static let secondary = Color(red: 0.75, green: 0.35, blue: 0.95)       // #BF5AF2
+    static let glassBorder = Color.white.opacity(0.18)
+}
+
+/// Tunely's own glass card: system material, hairline highlight, soft shadow.
+struct GlassCard: ViewModifier {
+    var cornerRadius: CGFloat = 28
+    func body(content: Content) -> some View {
+        content
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Theme.glassBorder, lineWidth: 0.5)
+            )
+            .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
+    }
+}
+
+extension View {
+    func glassCard(cornerRadius: CGFloat = 28) -> some View {
+        modifier(GlassCard(cornerRadius: cornerRadius))
+    }
 }
 
 /// Square artwork with a graceful placeholder while loading / when the
 /// backend has no thumbnail for the item.
 struct ArtworkView: View {
     let url: URL?
-    var cornerRadius: CGFloat = 8
+    var cornerRadius: CGFloat = 14
 
     var body: some View {
         GeometryReader { proxy in
@@ -63,7 +84,7 @@ struct TrackRow: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 24, alignment: .trailing)
             }
-            ArtworkView(url: track.thumbnailURL, cornerRadius: 6)
+            ArtworkView(url: track.thumbnailURL, cornerRadius: 14)
                 .frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
@@ -138,7 +159,7 @@ struct ErrorCard: View {
                 .font(.subheadline.weight(.semibold))
         }
         .padding(14)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .glassCard(cornerRadius: 24)
     }
 }
 

@@ -11,7 +11,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Glass } from '@/components/Glass';
 import { tunelyApi } from '@/services/api';
 import { useAuthStore } from '@/stores/useAuthStore';
 import {
@@ -203,10 +205,19 @@ export default function OnboardingScreen() {
           </Pressable>
         ) : null}
         <View style={styles.welcomeContent}>
-          <View style={styles.logoMark}>
-            <Ionicons name="musical-notes" size={44} color={colors.accentText} />
-          </View>
-          <Text style={styles.brand}>Tunely</Text>
+          <View style={[styles.orb, styles.orbGreen]} pointerEvents="none" />
+          <View style={[styles.orb, styles.orbPurple]} pointerEvents="none" />
+          <Animated.View entering={FadeInDown.springify().damping(16)}>
+            <Glass style={styles.logoGlass} radius={36}>
+              <View style={styles.logoMark}>
+                <Ionicons name="musical-notes" size={44} color={colors.accentText} />
+              </View>
+            </Glass>
+          </Animated.View>
+          <Animated.View entering={FadeInUp.delay(140).duration(520)} style={styles.welcomeCopy}>
+            <Text style={styles.brand}>Tunely</Text>
+            <Text style={styles.tagline}>Your music, beautifully in glass.</Text>
+          </Animated.View>
         </View>
         <View style={styles.welcomeFooter}>
           <Pressable
@@ -513,6 +524,18 @@ const styles = StyleSheet.create({
     gap: spacing.lg,
     paddingHorizontal: spacing.xl,
   },
+  orb: { position: 'absolute', borderRadius: 999 },
+  orbGreen: {
+    width: 260, height: 260, top: '12%', right: -90,
+    backgroundColor: 'rgba(29,185,84,0.22)',
+  },
+  orbPurple: {
+    width: 220, height: 220, bottom: '16%', left: -80,
+    backgroundColor: 'rgba(191,90,242,0.18)',
+  },
+  logoGlass: { padding: spacing.md },
+  welcomeCopy: { alignItems: 'center', gap: spacing.sm },
+  tagline: { ...typography.body, fontSize: 16, color: colors.textSecondary },
   logoMark: {
     width: 96,
     height: 96,
@@ -586,8 +609,8 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
     paddingHorizontal: spacing.md,
     height: 48,
-    borderRadius: radii.md,
-    backgroundColor: colors.surfaceElevated,
+    borderRadius: radii.xl,
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
   },
@@ -637,7 +660,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     padding: spacing.sm,
-    borderRadius: radii.lg,
+    borderRadius: radii.xl,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
@@ -664,8 +687,8 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.lg,
-    borderRadius: radii.lg,
-    backgroundColor: colors.surfaceElevated,
+    borderRadius: radii.xl,
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
   },

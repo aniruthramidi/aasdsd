@@ -9,6 +9,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { TidalCard } from '@/components/TidalCard';
+import { WrappedCard } from '@/components/WrappedCard';
 import { tunelyApi } from '@/services/api';
 import { playTestTone } from '@/services/audioDiagnostics';
 import { useAuthStore } from '@/stores/useAuthStore';
@@ -161,6 +162,7 @@ export default function ProfileScreen() {
             tintColor={colors.accent} colors={[colors.accent]} />
         }>
         <ScreenHeader title="Profile" subtitle="Account, backend, Discord, and TIDAL" />
+        <WrappedCard />
 
         <View style={styles.profileCard}>
           {discordLinked && discordUser?.avatarUrl ? (
@@ -442,7 +444,7 @@ const styles = StyleSheet.create({
   content: { paddingBottom: 190, gap: spacing.lg },
   profileCard: {
     marginHorizontal: spacing.lg, backgroundColor: colors.surface,
-    borderRadius: radii.xl, padding: spacing.lg, flexDirection: 'row',
+    borderRadius: radii.glass, padding: spacing.lg, flexDirection: 'row',
     alignItems: 'center', gap: spacing.lg, borderWidth: 1, borderColor: colors.borderSubtle,
   },
   avatar: {
@@ -463,7 +465,7 @@ const styles = StyleSheet.create({
   badgeText: { ...typography.micro, color: colors.textPrimary },
   statsRow: { flexDirection: 'row', paddingHorizontal: spacing.lg, gap: spacing.sm },
   statCard: {
-    flex: 1, backgroundColor: colors.surface, borderRadius: radii.lg,
+    flex: 1, backgroundColor: colors.surface, borderRadius: radii.xl,
     paddingVertical: spacing.lg, alignItems: 'center', gap: 2,
     borderWidth: 1, borderColor: colors.borderSubtle,
   },
@@ -471,7 +473,7 @@ const styles = StyleSheet.create({
   statLabel: { ...typography.caption, color: colors.textMuted },
   section: {
     marginHorizontal: spacing.lg, backgroundColor: colors.surface,
-    borderRadius: radii.xl, padding: spacing.lg, gap: spacing.md,
+    borderRadius: radii.glass, padding: spacing.lg, gap: spacing.md,
     borderWidth: 1, borderColor: colors.borderSubtle,
   },
   sectionLabel: { ...typography.micro, color: colors.textMuted, letterSpacing: 1 },
@@ -515,7 +517,7 @@ const styles = StyleSheet.create({
   switchCopy: { flex: 1, gap: 2 },
   actions: { paddingHorizontal: spacing.lg, gap: spacing.sm },
   actionBtn: {
-    height: 50, borderRadius: radii.lg, backgroundColor: colors.surfaceElevated,
+    height: 52, borderRadius: radii.xl, backgroundColor: colors.surfaceElevated,
     borderWidth: 1, borderColor: colors.borderSubtle, flexDirection: 'row',
     alignItems: 'center', justifyContent: 'center', gap: spacing.sm,
   },

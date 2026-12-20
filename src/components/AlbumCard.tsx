@@ -21,14 +21,14 @@ export function AlbumCard({ album, width = 152, onPress }: AlbumCardProps) {
       {album.thumbnailUrl ? (
         <Image
           source={{ uri: squareArtworkUrl(album.thumbnailUrl, Math.max(320, width * 2)) }}
-          style={{ width, height: width, aspectRatio: 1, borderRadius: radii.lg }}
+          style={{ width, height: width, aspectRatio: 1, borderRadius: radii.xl }}
           resizeMode="cover"
         />
       ) : (
         <ArtworkTile
           artwork={{ primary: '#163A3E', secondary: '#0A84FF', glow: '#536DFE', icon: 'disc' }}
           size={width}
-          borderRadius={radii.lg}
+          borderRadius={radii.xl}
         />
       )}
       <View style={styles.copy}>

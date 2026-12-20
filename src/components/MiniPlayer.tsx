@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { ArtworkTile } from '@/components/ArtworkTile';
+import { Glass } from '@/components/Glass';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { colors, spacing, typography } from '@/theme/tokens';
 
@@ -26,6 +27,7 @@ export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
       exiting={FadeOutDown.duration(180)}
       style={[styles.wrapper, { bottom: bottomOffset }]}
     >
+      <Glass radius={28} style={styles.glassWrap}>
       <Pressable
         onPress={() => router.push('/player')}
         style={({ pressed }) => [styles.container, pressed && styles.pressed]}
@@ -36,7 +38,7 @@ export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
         <ArtworkTile
           artwork={currentTrack.artwork}
           size={42}
-          borderRadius={7}
+          borderRadius={14}
           showRing={false}
           thumbnailUrl={previewArtworkUrl ?? currentTrack.thumbnailUrl}
         />
@@ -49,11 +51,11 @@ export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
         <Pressable
           onPress={togglePlayPause}
           hitSlop={12}
-          style={styles.control}
+          style={styles.playControl}
           accessibilityRole="button"
           accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
         >
-          <Ionicons name={isPlaying ? 'pause' : 'play'} size={26} color="#fff" />
+          <Ionicons name={isPlaying ? 'pause' : 'play'} size={22} color={colors.accentText} />
         </Pressable>
 
         <Pressable
@@ -63,9 +65,10 @@ export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
           accessibilityRole="button"
           accessibilityLabel="Next track"
         >
-          <Ionicons name="play-forward" size={26} color="#fff" />
+          <Ionicons name="play-forward" size={24} color="#fff" />
         </Pressable>
       </Pressable>
+      </Glass>
     </Animated.View>
   );
 }
@@ -77,23 +80,19 @@ const styles = StyleSheet.create({
     right: spacing.md,
     zIndex: 20,
   },
+  glassWrap: { backgroundColor: colors.miniPlayer },
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 58,
-    backgroundColor: colors.miniPlayer,
-    borderRadius: 999,
+    minHeight: 62,
     paddingLeft: spacing.sm,
     paddingRight: spacing.lg,
-    paddingVertical: 7,
+    paddingVertical: spacing.sm,
     gap: spacing.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.5,
-    shadowRadius: 20,
-    elevation: 14,
+  },
+  playControl: {
+    width: 40, height: 40, borderRadius: 20, backgroundColor: colors.accent,
+    alignItems: 'center', justifyContent: 'center',
   },
   pressed: { opacity: 0.92 },
   meta: { flex: 1, gap: 1 },
