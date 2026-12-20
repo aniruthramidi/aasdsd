@@ -749,6 +749,107 @@ export function aiSongToTrack(song: AiSong): Track {
   };
 }
 
+
+// --- Free Music (/api/free-music, CC/public-domain full audio) ---
+
+export type FreeMusicSource =
+  | 'openverse' | 'archive' | 'ccmixter' | 'freesound' | 'musopen'
+  | 'napster' | '7digital';
+
+export const FREE_MUSIC_SOURCES: { key: FreeMusicSource | 'all'; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'openverse', label: 'Openverse' },
+  { key: 'archive', label: 'Archive' },
+  { key: 'ccmixter', label: 'ccMixter' },
+  { key: 'freesound', label: 'Freesound' },
+  { key: 'musopen', label: 'Musopen' },
+  { key: 'napster', label: 'Napster' },
+  { key: '7digital', label: '7digital' },
+];
+
+export interface FreeMusicSourceStatus {
+  configured: boolean;
+  available: boolean;
+  reason: string | null;
+}
+
+export type FreeMusicStatus = Partial<Record<FreeMusicSource, FreeMusicSourceStatus>>;
+
+export interface FreeMusicResult {
+  tracks: Track[];
+  /** Per-source error/disabled reasons (source=all), keyed by source. */
+  errors: Record<string, string>;
+  error: string | null;
+}
+
+const FREE_ARTWORK = {
+  primary: '#123524', secondary: '#1DB954', glow: '#2E7D52',
+  icon: 'leaf' as const,
+};
+
+/** Map one normalized /api/free-music track onto the shared Track shape. */
+export function freeMusicToTrack(raw: unknown): Track | null {
+  const row = asRecord(raw);
+  const id = firstString(row.id);
+  const title = firstString(row.title);
+  if (!id || !title) return null;
+  const durationMs = mbNumber(row.durationMs)
+    ?? (mbNumber(row.duration) != null ? Math.round((mbNumber(row.duration) as number) * 1000) : null);
+  const sourceLabel = firstString(row.sourceLabel, row.source) ?? 'Free Music';
+  return {
+    id: id.startsWith('free:') ? id : `free:${id}`,
+    title,
+    artist: firstString(row.artist) ?? 'Unknown artist',
+    album: firstString(row.album) ?? sourceLabel,
+    durationMs: durationMs != null && durationMs > 0 ? durationMs : 0,
+    genre: sourceLabel,
+    year: new Date().getFullYear(),
+    bpm: 0,
+    artwork: FREE_ARTWORK,
+    thumbnailUrl: squareArtworkUrl(firstString(row.thumbnail, row.thumbnailUrl)),
+    source: 'free',
+    audioUrl: firstString(row.audioUrl) ?? undefined,
+    license: firstString(row.license) ?? undefined,
+    licenseUrl: firstString(row.licenseUrl) ?? undefined,
+    sourceUrl: firstString(row.sourceUrl) ?? undefined,
+    attribution: firstString(row.attribution) ?? undefined,
+    freeSource: firstString(row.source) ?? undefined,
+    previewOnly: firstBoolean(row.previewOnly) ?? false,
+  };
+}
+
+function parseFreeMusicStatus(raw: unknown): FreeMusicStatus {
+  const sources = asRecord(asRecord(raw).sources ?? raw);
+  const out: FreeMusicStatus = {};
+  for (const { key } of FREE_MUSIC_SOURCES) {
+    if (key === 'all') continue;
+    const row = asRecord(sources[key]);
+    if (Object.keys(row).length === 0) continue;
+    const configured = firstBoolean(row.configured) ?? false;
+    out[key] = {
+      configured,
+      available: firstBoolean(row.available) ?? configured,
+      reason: firstString(row.reason),
+    };
+  }
+  return out;
+}
+
+function parseFreeMusicResult(raw: unknown): FreeMusicResult {
+  const root = asRecord(raw);
+  const rows = Array.isArray(root.results) ? root.results
+    : Array.isArray(root.tracks) ? root.tracks : [];
+  const tracks = rows
+    .map(freeMusicToTrack)
+    .filter((track): track is Track => Boolean(track));
+  const errors: Record<string, string> = {};
+  const rawErrors = asRecord(root.errors);
+  for (const [source, message] of Object.entries(rawErrors)) {
+    if (typeof message === 'string' && message.trim()) errors[source] = message;
+  }
+  return { tracks, errors, error: firstString(root.error) };
+}
+
 export const tunelyApi = {
   health: () => request<{ ok: boolean }>('/api/health'),
   search: (q: string, filter?: SearchFilter) =>
@@ -975,5 +1076,33 @@ export const tunelyApi = {
   pollAiSong: async (taskId: string): Promise<AiSongTask> => {
     const raw = await request<unknown>(`/api/generate/${encodeURIComponent(taskId)}`);
     return parseAiSongTask(raw, taskId);
+  },
+  // --- Free Music ---
+
+  /** Per-source configured/available state; older backend = empty. */
+  freeMusicStatus: async (): Promise<FreeMusicStatus> => {
+    try {
+      return parseFreeMusicStatus(await request<unknown>('/api/free-music/status'));
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 501)) {
+        return {};
+      }
+      throw err;
+    }
+  },
+
+  /**
+   * Search Free Music. CC/public-domain sources return full playable
+   * audio; Napster/7digital are licensed preview/metadata only and
+   * report a disabled reason until partnership keys are set server-side.
+   */
+  freeMusicSearch: async (
+    source: FreeMusicSource | 'all', q: string, limit = 30,
+  ): Promise<FreeMusicResult> => {
+    const params = new URLSearchParams({
+      source, q: q.trim(), limit: String(limit),
+    });
+    return parseFreeMusicResult(
+      await request<unknown>(`/api/free-music/search?${params.toString()}`));
   },
 };

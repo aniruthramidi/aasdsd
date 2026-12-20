@@ -10,6 +10,14 @@ import Foundation
 /// YouTube video screen. The official YouTube embed only appears, fully
 /// visible in `PlayerView`, when the user taps "Full song"
 /// (`showFullSong`); it is never hidden or obscured.
+///
+/// AUDIO SESSION (the "no sound" fix): the app must configure
+/// `AVAudioSession` as `.playback` and activate it. Without this the
+/// default `.soloAmbient` category respects the iPhone silent switch,
+/// so previews/full audio play silently whenever the ringer is off —
+/// exactly the reported bug. `.playback` ignores the silent switch
+/// (like Spotify/Apple Music) and, with the `audio` background mode in
+/// Info.plist, keeps playing in the background.
 @MainActor
 final class PlayerStore: ObservableObject {
     @Published private(set) var current: Track?
@@ -33,6 +41,13 @@ final class PlayerStore: ObservableObject {
     @Published private(set) var showFullSong = false
     /// Honest preview state for the player label.
     @Published private(set) var previewStatus: PreviewStatus = .idle
+    /// Last playback/session error, shown in Player + Profile diagnostics
+    /// instead of failing silently.
+    @Published private(set) var lastPlaybackError: String?
+    /// Human-readable audio-session state for Profile diagnostics.
+    @Published private(set) var audioSessionInfo = "Not configured yet"
+    /// True briefly after a successful Test sound tap.
+    @Published private(set) var testSoundPlayed = false
 
     enum PreviewStatus {
         case idle, loading, ready, unavailable
@@ -41,16 +56,136 @@ final class PlayerStore: ObservableObject {
     private var previewPlayer: AVPlayer?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var itemStatusObservation: NSKeyValueObservation?
+    private var interruptionObserver: NSObjectProtocol?
+    private var testTonePlayer: AVAudioPlayer?
     private var previewTask: Task<Void, Never>?
+
+    init() {
+        configureAudioSession()
+        // Pause on interruption (call/Siri), resume when iOS says to.
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            Task { @MainActor in
+                guard let self,
+                      let raw = notification.userInfo?[
+                        AVAudioSessionInterruptionTypeKey] as? UInt,
+                      let type = AVAudioSession.InterruptionType(rawValue: raw)
+                else { return }
+                switch type {
+                case .began:
+                    self.previewPlayer?.pause()
+                case .ended:
+                    let optionsRaw = notification.userInfo?[
+                        AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                    let options = AVAudioSession.InterruptionOptions(
+                        rawValue: optionsRaw)
+                    if options.contains(.shouldResume), self.isPlaying,
+                       !self.showFullSong {
+                        self.configureAudioSession()
+                        self.previewPlayer?.play()
+                    }
+                @unknown default:
+                    break
+                }
+            }
+        }
+    }
+
+    /// `.playback` category + active session: ignores the silent switch
+    /// and allows background audio. Called at launch and before every
+    /// play/test so a deactivated session (interruption, route change)
+    /// never leaves the app silent. Failures are surfaced, not swallowed.
+    func configureAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setActive(true)
+            let route = session.currentRoute.outputs
+                .map(\.portName).joined(separator: ", ")
+            audioSessionInfo =
+                "Category: playback (ignores silent switch) · "
+                + "Output: \(route.isEmpty ? "unknown" : route) · "
+                + "System volume: \(Int(session.outputVolume * 100))%"
+        } catch {
+            lastPlaybackError =
+                "Audio session failed: \(error.localizedDescription)"
+            audioSessionInfo = "Audio session error: \(error.localizedDescription)"
+        }
+    }
+
+    /// Profile → Test sound: plays a short generated tone through the
+    /// same audio session, proving output works independent of any
+    /// preview/stream URL. If this is silent, it's the device volume /
+    /// output route, not Tunely's catalogue.
+    func playTestSound() {
+        configureAudioSession()
+        if volume < 0.05 { volume = 0.8 }
+        do {
+            let player = try AVAudioPlayer(data: Self.toneWAVData())
+            player.volume = Float(max(volume, 0.8))
+            player.prepareToPlay()
+            testTonePlayer = player
+            testSoundPlayed = player.play()
+            if testSoundPlayed {
+                lastPlaybackError = nil
+            } else {
+                lastPlaybackError = "Test sound could not start."
+            }
+        } catch {
+            testSoundPlayed = false
+            lastPlaybackError = "Test sound failed: \(error.localizedDescription)"
+        }
+    }
+
+    /// 0.7s 440Hz sine tone as in-memory WAV (no bundled asset needed).
+    private static func toneWAVData() -> Data {
+        let sampleRate = 44_100
+        let frames = Int(Double(sampleRate) * 0.7)
+        var samples = Data()
+        for frame in 0..<frames {
+            let envelope = min(1.0, Double(frame) / 2_000.0)
+                * min(1.0, Double(frames - frame) / 4_000.0)
+            let value = sin(2.0 * Double.pi * 440.0
+                            * Double(frame) / Double(sampleRate))
+            var sample = Int16(value * envelope * 0.6 * Double(Int16.max))
+            withUnsafeBytes(of: &sample) { samples.append(contentsOf: $0) }
+        }
+        var wav = Data()
+        func append(_ string: String) { wav.append(Data(string.utf8)) }
+        func appendUInt32(_ value: UInt32) {
+            var v = value.littleEndian
+            withUnsafeBytes(of: &v) { wav.append(contentsOf: $0) }
+        }
+        func appendUInt16(_ value: UInt16) {
+            var v = value.littleEndian
+            withUnsafeBytes(of: &v) { wav.append(contentsOf: $0) }
+        }
+        append("RIFF"); appendUInt32(UInt32(36 + samples.count)); append("WAVE")
+        append("fmt "); appendUInt32(16); appendUInt16(1); appendUInt16(1)
+        appendUInt32(UInt32(sampleRate)); appendUInt32(UInt32(sampleRate * 2))
+        appendUInt16(2); appendUInt16(16)
+        append("data"); appendUInt32(UInt32(samples.count))
+        wav.append(samples)
+        return wav
+    }
 
     func play(_ track: Track, queue: [Track] = []) {
         guard track.isPlayable else { return }
+        configureAudioSession()
+        // Never start silent because the slider was left at zero.
+        if volume < 0.05 { volume = 0.8 }
+        lastPlaybackError = nil
         let playableQueue = queue.filter(\.isPlayable)
         self.queue = playableQueue.contains(track) ? playableQueue : [track]
         current = track
         playbackNonce += 1
         positionSeconds = 0
-        durationSeconds = 30
+        durationSeconds = track.audioURL != nil
+            ? Double(track.durationSeconds ?? 0) : 30
         showFullSong = false
         isPlayerPresented = true
         recentlyPlayed.removeAll { $0.id == track.id }
@@ -63,7 +198,8 @@ final class PlayerStore: ObservableObject {
     /// "Full song" button: swap the preview for the visible official
     /// YouTube embed, or back to the 30-second preview.
     func toggleFullSong() {
-        guard let current else { return }
+        // Free Music already plays the full licensed file; no embed.
+        guard let current, current.audioURL == nil else { return }
         showFullSong.toggle()
         if showFullSong {
             previewPlayer?.pause()
@@ -148,7 +284,12 @@ final class PlayerStore: ObservableObject {
     // MARK: - 30-second preview (iTunes Search API + AVPlayer)
 
     private func syncPreviewPlayback() {
-        guard !showFullSong, let previewPlayer else { return }
+        guard !showFullSong else { return }
+        if isPlaying {
+            configureAudioSession()
+            if volume < 0.05 { volume = 0.8 }
+        }
+        guard let previewPlayer else { return }
         if isPlaying {
             previewPlayer.volume = Float(volume)
             previewPlayer.play()
@@ -162,19 +303,53 @@ final class PlayerStore: ObservableObject {
         teardownPreviewPlayer()
         previewStatus = .loading
         previewTask = Task { [weak self] in
-            let url = await Self.findPreviewURL(for: track)
+            // Free Music: play the direct CC/public-domain file in full.
+            let url = track.audioURL ?? await Self.findPreviewURL(for: track)
             guard let self, !Task.isCancelled, self.current?.id == track.id,
                   !self.showFullSong else { return }
             guard let url else {
                 self.previewStatus = .unavailable
+                self.lastPlaybackError = track.audioURL != nil
+                    ? "This track's audio file could not be loaded."
+                    : "No 30-second preview found for \(track.title). "
+                        + "Tap Full song to play it in the YouTube player."
                 self.isPlaying = false
                 return
             }
-            self.previewStatus = .ready
+            self.previewStatus = .loading
             let item = AVPlayerItem(url: url)
             let player = AVPlayer(playerItem: item)
-            player.volume = Float(self.volume)
+            player.volume = Float(max(self.volume, 0.05))
+            player.isMuted = false
             self.previewPlayer = player
+            // Surface item failures (bad/expired URL, network) instead
+            // of sitting silently at 0:00 claiming "ready".
+            self.itemStatusObservation = item.observe(\.status, options: [.new]) {
+                [weak self] item, _ in
+                Task { @MainActor in
+                    guard let self, self.current?.id == track.id else { return }
+                    switch item.status {
+                    case .readyToPlay:
+                        self.previewStatus = .ready
+                        self.lastPlaybackError = nil
+                        if self.isPlaying, !self.showFullSong {
+                            self.configureAudioSession()
+                            player.volume = Float(max(self.volume, 0.05))
+                            player.play()
+                        }
+                    case .failed:
+                        self.previewStatus = .unavailable
+                        self.lastPlaybackError =
+                            "Playback failed: "
+                            + (item.error?.localizedDescription
+                               ?? "unknown error")
+                            + " — check your connection and tap play to retry."
+                        self.isPlaying = false
+                    default:
+                        break
+                    }
+                }
+            }
             self.timeObserver = player.addPeriodicTimeObserver(
                 forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
                 queue: .main
@@ -199,7 +374,17 @@ final class PlayerStore: ObservableObject {
         }
     }
 
+    /// Retry the current track's audio (Player error state / play tap
+    /// after a failure reloads instead of toggling a dead item).
+    func retryCurrent() {
+        guard let current else { return }
+        lastPlaybackError = nil
+        play(current, queue: queue)
+    }
+
     private func teardownPreviewPlayer() {
+        itemStatusObservation?.invalidate()
+        itemStatusObservation = nil
         if let timeObserver, let previewPlayer {
             previewPlayer.removeTimeObserver(timeObserver)
         }
@@ -213,31 +398,58 @@ final class PlayerStore: ObservableObject {
     }
 
     /// Legal 30-second preview via Apple's public iTunes Search API.
+    /// Tries title+artist in the IN store, then title-only, then the
+    /// default store; prefers a result whose track/artist actually
+    /// match over blindly taking the first preview.
     private static func findPreviewURL(for track: Track) async -> URL? {
         let title = clean(track.title)
         let artist = clean(
             (track.artistDisplay).split(whereSeparator: { ",&".contains($0) }).first
                 .map(String.init) ?? ""
         )
-        var components = URLComponents(string: "https://itunes.apple.com/search")
-        components?.queryItems = [
-            URLQueryItem(name: "term", value: "\(title) \(artist)".trimmingCharacters(in: .whitespaces)),
-            URLQueryItem(name: "entity", value: "song"),
-            URLQueryItem(name: "limit", value: "5"),
-            URLQueryItem(name: "country", value: "IN"),
+        let attempts: [(term: String, country: String?)] = [
+            ("\(title) \(artist)", "IN"),
+            (title, "IN"),
+            ("\(title) \(artist)", nil),
+            (title, nil),
         ]
-        guard let url = components?.url,
-              let (data, _) = try? await URLSession.shared.data(from: url),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let results = json["results"] as? [[String: Any]] else {
-            return nil
-        }
-        for result in results {
-            if let preview = result["previewUrl"] as? String, let previewURL = URL(string: preview) {
-                return previewURL
+        var fallback: URL?
+        for attempt in attempts {
+            let term = attempt.term.trimmingCharacters(in: .whitespaces)
+            guard !term.isEmpty else { continue }
+            var components = URLComponents(string: "https://itunes.apple.com/search")
+            var items = [
+                URLQueryItem(name: "term", value: term),
+                URLQueryItem(name: "entity", value: "song"),
+                URLQueryItem(name: "limit", value: "10"),
+            ]
+            if let country = attempt.country {
+                items.append(URLQueryItem(name: "country", value: country))
             }
+            components?.queryItems = items
+            guard let url = components?.url,
+                  let (data, _) = try? await URLSession.shared.data(from: url),
+                  let json = try? JSONSerialization.jsonObject(with: data)
+                    as? [String: Any],
+                  let results = json["results"] as? [[String: Any]] else {
+                continue
+            }
+            for result in results {
+                guard let preview = result["previewUrl"] as? String,
+                      let previewURL = URL(string: preview) else { continue }
+                if fallback == nil { fallback = previewURL }
+                let name = (result["trackName"] as? String ?? "").lowercased()
+                let singer = (result["artistName"] as? String ?? "").lowercased()
+                let titleHit = !title.isEmpty
+                    && (name.contains(title.lowercased())
+                        || title.lowercased().contains(name))
+                let artistHit = artist.isEmpty
+                    || singer.contains(artist.lowercased())
+                if titleHit && artistHit { return previewURL }
+            }
+            if fallback != nil, attempt.country == nil { break }
         }
-        return nil
+        return fallback
     }
 
     private static func clean(_ value: String) -> String {

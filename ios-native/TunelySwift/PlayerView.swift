@@ -201,10 +201,20 @@ struct PlayerView: View {
         if player.showFullSong {
             return "Full song via the official YouTube player above"
         }
+        if let track = player.current, track.audioURL != nil {
+            if player.previewStatus == .unavailable {
+                return player.lastPlaybackError
+                    ?? "This track's audio could not be loaded."
+            }
+            let licence = track.license.map { " · \($0)" } ?? ""
+            return (track.previewOnly ? "Licensed preview" : "Free Music · full song")
+                + licence
+        }
         switch player.previewStatus {
         case .loading: return "Loading 30-second preview…"
         case .unavailable:
-            return "No preview available — tap Full song to play in the YouTube player"
+            return player.lastPlaybackError
+                ?? "No preview available — tap Full song to play in the YouTube player"
         case .idle, .ready: return "30-second preview via Apple Music"
         }
     }
@@ -239,7 +249,13 @@ struct PlayerView: View {
             .accessibilityLabel("Previous song")
 
             Button {
-                player.isPlaying.toggle()
+                // After a failure, play reloads the audio instead of
+                // toggling a dead player item.
+                if player.previewStatus == .unavailable, !player.showFullSong {
+                    player.retryCurrent()
+                } else {
+                    player.isPlaying.toggle()
+                }
             } label: {
                 Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                     .font(.system(size: 72))

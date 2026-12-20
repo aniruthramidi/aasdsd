@@ -114,6 +114,34 @@ struct APIClient {
         return items
     }
 
+    /// `GET /api/free-music/search?source=…&q=…` — CC/public-domain
+    /// full audio (Openverse/Archive/ccMixter/Freesound/Musopen) plus
+    /// optional licensed Napster/7digital previews. Disabled sources
+    /// come back in `errors`/`error`, not as an HTTP failure.
+    func freeMusicSearch(
+        source: String = "all",
+        query: String = "",
+        limit: Int = 30
+    ) async throws -> (tracks: [Track], errors: [String: String]) {
+        let json = try await getJSON(path: "/api/free-music/search", queryItems: [
+            URLQueryItem(name: "source", value: source),
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ])
+        var errors: [String: String] = [:]
+        if let dict = json as? [String: Any] {
+            if let raw = dict["errors"] as? [String: Any] {
+                for (key, value) in raw {
+                    if let message = value as? String { errors[key] = message }
+                }
+            }
+            if let message = dict["error"] as? String, !message.isEmpty {
+                errors[source] = message
+            }
+        }
+        return (Self.parseTracks(from: json), errors)
+    }
+
     /// `GET /api/trending?country=IN` → `{ country, tracks: [...] }`
     func trending(
         country: String = "IN",
@@ -547,7 +575,16 @@ struct APIClient {
             thumbnailURL: thumbnailURL(from: dict),
             durationSeconds: durationSeconds(from: dict),
             year: yearString(from: dict),
-            kind: kind(from: dict)
+            kind: kind(from: dict),
+            audioURL: string(dict, ["audioUrl", "audio_url"])
+                .flatMap(URL.init(string:)),
+            license: string(dict, ["license"]),
+            attribution: string(dict, ["attribution"]),
+            // Only Free Music rows carry a licence; don't mislabel
+            // YouTube rows that happen to have a "source" field.
+            freeSource: dict["license"] != nil
+                ? string(dict, ["source"]) : nil,
+            previewOnly: boolValue(dict["previewOnly"]) ?? false
         )
     }
 

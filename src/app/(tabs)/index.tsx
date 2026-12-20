@@ -139,7 +139,8 @@ export default function HomeScreen() {
       .map((id) => remoteTracksById[id])
       .filter(
         (item): item is Track =>
-          Boolean(item && (item.source === 'youtube' || item.source === 'generated')),
+          Boolean(item && (item.source === 'youtube' || item.source === 'generated'
+            || item.source === 'free')),
       ),
     [recentTrackIds, remoteTracksById],
   );
@@ -290,6 +291,14 @@ export default function HomeScreen() {
           </Pressable>
           {filterChip('all', 'All')}
           {filterChip('music', 'Music')}
+          <Pressable
+            onPress={() => router.push('/free-music')}
+            style={({ pressed }) => [styles.chip, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Free Music, full Creative Commons and public domain songs"
+          >
+            <Text style={styles.chipText}>Free Music</Text>
+          </Pressable>
         </View>
 
         <Text style={styles.greeting}>{greeting}</Text>

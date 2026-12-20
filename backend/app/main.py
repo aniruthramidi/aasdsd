@@ -21,6 +21,11 @@ Optional MusicAPI.ai AI song generation (app/musicapi.py,
 MUSICAPI_KEY env; /api/generate/* disabled with a clear 503/status
 when absent, and nothing is called upstream without the key).
 
+Free Music (app/free_music.py): CC/public-domain full audio from
+Openverse, Internet Archive, ccMixter, Freesound (FREESOUND_API_KEY)
+and Musopen (via Archive), plus optional licensed Napster/7digital
+search/preview when partnership keys are set. /api/free-music/*.
+
 DEPRECATED: Google/YouTube account linking (/api/auth/*, /api/library/*)
 is kept working for now but the app no longer uses it; do not build on it.
 """
@@ -51,6 +56,7 @@ except Exception:
 
 from .discord import (DiscordError, build_presence, default_discord_client,
                       discord_configured, public_user)
+from .free_music import FreeMusicError, default_free_music_client
 from .lyrics import fetch_lrclib, fetch_lrcapi, normalize_yt_lyrics
 from .musicapi import (MAX_PROMPT_LENGTH, MAX_TAGS_LENGTH, MAX_TITLE_LENGTH,
                        MusicAPIError, MusicAPINotConfigured,
@@ -453,6 +459,9 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
     # never calls upstream when it is absent.
     app.state.musicapi_client_factory: Callable[[], Any] = \
         default_musicapi_client
+    # Injectable for tests; singleton keeps the Free Music TTL cache.
+    app.state.free_music_client_factory: Callable[[], Any] = \
+        default_free_music_client
     app.state._public_client = None
 
     def public_client():
@@ -524,8 +533,16 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         return bool(configured) if configured is not None \
             else musicapi_configured()
 
+    def free_music_status() -> dict:
+        try:
+            client = app.state.free_music_client_factory()
+            return client.status() if client is not None else {}
+        except Exception:
+            return {}
+
     @app.get("/api/health")
     def health():
+        free_music = free_music_status()
         return {"ok": True, "service": "tunely-backend",
                 "authConfigured": auth_configured(),  # deprecated Google linking
                 "veromeConfigured": verome_base_url() is not None,
@@ -534,6 +551,21 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                 "musicbrainzConfigured": True,  # no key required
                 "spotify23Configured": spotify23_configured(),
                 "musicapiConfigured": musicapi_is_configured(),
+                "freeMusic": free_music,
+                "openverseConfigured": bool(
+                    (free_music.get("openverse") or {}).get("configured")),
+                "archiveConfigured": bool(
+                    (free_music.get("archive") or {}).get("configured")),
+                "ccmixterConfigured": bool(
+                    (free_music.get("ccmixter") or {}).get("configured")),
+                "freesoundConfigured": bool(
+                    (free_music.get("freesound") or {}).get("configured")),
+                "musopenConfigured": bool(
+                    (free_music.get("musopen") or {}).get("configured")),
+                "napsterConfigured": bool(
+                    (free_music.get("napster") or {}).get("configured")),
+                "sevendigitalConfigured": bool(
+                    (free_music.get("7digital") or {}).get("configured")),
                 "publicSearch": "Verome-API primary, ytmusicapi fallback"}
 
     @app.get("/")
@@ -1112,6 +1144,56 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         """Poll a generation -> {taskId, status, songs, error} with
         status pending | running | succeeded | failed."""
         return musicapi_guard(lambda: musicapi_client().task(task_id))
+
+    # ---------------------------- free music ----------------------------- #
+    # CC/public-domain full audio (Openverse, Internet Archive, ccMixter,
+    # Freesound, Musopen) + optional licensed Napster/7digital previews.
+    # One failing/disabled source never 500s: it reports in `error(s)`.
+    def free_music_client():
+        client = app.state.free_music_client_factory()
+        if client is None:
+            raise HTTPException(503, "Free Music is not available.")
+        return client
+
+    @app.get("/api/free-music/status")
+    def free_music_status_route():
+        return {"sources": free_music_status()}
+
+    @app.get("/api/free-music/search")
+    def free_music_search(
+            q: str = Query(default="", max_length=200),
+            source: str = Query(default="all", pattern=(
+                "^(all|openverse|archive|ccmixter|freesound|musopen|"
+                "napster|7digital)$")),
+            limit: int = Query(default=20, ge=1, le=50)):
+        client = free_music_client()
+        try:
+            if source == "all":
+                return client.search_all(q, limit)
+            return client.search(source, q, limit)
+        except FreeMusicError as e:
+            raise HTTPException(422, _redact(e)) from e
+        except Exception as e:
+            raise HTTPException(
+                502, f"Free Music request failed: {_redact(e)}") from e
+
+    @app.get("/api/free-music/{source}/search")
+    def free_music_source_search(
+            source: str = PathParam(pattern=(
+                "^(openverse|archive|ccmixter|freesound|musopen|"
+                "napster|7digital)$")),
+            q: str = Query(default="", max_length=200),
+            limit: int = Query(default=20, ge=1, le=50)):
+        return free_music_client().search(source, q, limit)
+
+    @app.get("/api/free-music/{source}/status")
+    def free_music_source_status(
+            source: str = PathParam(pattern=(
+                "^(openverse|archive|ccmixter|freesound|musopen|"
+                "napster|7digital)$"))):
+        return {"source": source,
+                **(free_music_status().get(source) or
+                   {"configured": False, "available": False})}
 
     # -------------------- auth (deprecated: Google) ---------------------- #
     @app.get("/api/auth/status", deprecated=True)

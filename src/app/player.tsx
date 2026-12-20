@@ -116,7 +116,7 @@ export default function PlayerModal() {
   const trackAlbum = currentTrack?.album;
   const trackSource = currentTrack?.source;
   useEffect(() => {
-    if (!trackId || !trackTitle || trackSource === 'generated') return;
+    if (!trackId || !trackTitle || trackSource === 'generated' || trackSource === 'free') return;
     if (musicBrainzCache.has(trackId)) return;
     let cancelled = false;
     tunelyApi
@@ -188,7 +188,7 @@ export default function PlayerModal() {
     : musicBrainzResult?.trackId === currentTrack.id
       ? musicBrainzResult.data
       : null;
-  const mbLoading = currentTrack.source !== 'generated'
+  const mbLoading = currentTrack.source !== 'generated' && currentTrack.source !== 'free'
     && mbCached === undefined
     && musicBrainzResult?.trackId !== currentTrack.id;
   const mbReleaseDate = mbData?.recording?.firstReleaseDate ?? mbData?.release?.date ?? null;
@@ -415,6 +415,24 @@ export default function PlayerModal() {
                 </View>
               ) : null}
             </>
+          ) : null}
+
+          {currentTrack.source === 'free' ? (
+            <View style={styles.mbSection}>
+              <Text style={styles.mbHeading}>
+                {currentTrack.previewOnly ? 'Licensed preview' : 'Free Music · full song'}
+                {currentTrack.license ? ` · ${currentTrack.license}` : ''}
+              </Text>
+              {currentTrack.attribution ? (
+                <Text style={styles.mbText}>{currentTrack.attribution}</Text>
+              ) : null}
+              {currentTrack.sourceUrl ? (
+                <Text style={styles.mbMuted}>{currentTrack.sourceUrl}</Text>
+              ) : null}
+              {currentTrack.licenseUrl ? (
+                <Text style={styles.mbMuted}>Licence: {currentTrack.licenseUrl}</Text>
+              ) : null}
+            </View>
           ) : null}
 
           {playbackError ? (

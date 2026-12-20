@@ -13,7 +13,7 @@ import { useLibraryStore } from '@/stores/useLibraryStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
 import type { Playlist, Track } from '@/types/music';
 
-type FilterTab = 'playlists' | 'liked' | 'ai';
+type FilterTab = 'playlists' | 'liked' | 'ai' | 'free';
 
 /**
  * Local-only library: playlists and likes created in Tunely and saved
@@ -24,6 +24,7 @@ export default function LibraryScreen() {
   const playlists = useLibraryStore((s) => s.playlists);
   const likedTrackIds = useLibraryStore((s) => s.likedTrackIds);
   const generatedTrackIds = useLibraryStore((s) => s.generatedTrackIds);
+  const freeTrackIds = useLibraryStore((s) => s.freeTrackIds);
   const remoteTracksById = useLibraryStore((s) => s.remoteTracksById);
   const createPlaylist = useLibraryStore((s) => s.createPlaylist);
 
@@ -45,6 +46,12 @@ export default function LibraryScreen() {
       .filter((t): t is Track => Boolean(t)),
     [generatedTrackIds, remoteTracksById],
   );
+  const freeTracks = useMemo(
+    () => freeTrackIds
+      .map((id) => remoteTracksById[id])
+      .filter((t): t is Track => Boolean(t)),
+    [freeTrackIds, remoteTracksById],
+  );
 
   const handleCreatePlaylist = () => {
     const created = createPlaylist(draftTitle.trim() || 'Untitled Playlist', draftDescription);
@@ -58,7 +65,7 @@ export default function LibraryScreen() {
         <View style={styles.bannerCopy}>
           <Text style={styles.bannerTitle}>Library</Text>
           <Text numberOfLines={1} style={styles.bannerSubtitle}>
-            {`${localPlaylists.length} playlists · ${likedTracks.length} liked · ${generatedTracks.length} AI · On this device`}
+            {`${localPlaylists.length} playlists · ${likedTracks.length} liked · ${generatedTracks.length} AI · ${freeTracks.length} free · On this device`}
           </Text>
         </View>
         <View style={styles.bannerActions}>
@@ -92,8 +99,24 @@ export default function LibraryScreen() {
         <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
       </Pressable>
 
+      <Pressable onPress={() => router.push('/free-music')}
+        style={({ pressed }) => [styles.createAiCard, pressed && styles.pressed]}
+        android_ripple={{ color: colors.surfacePressed }}
+        accessibilityRole="button" accessibilityLabel="Free Music">
+        <View style={[styles.createAiIcon, styles.freeMusicIcon]}>
+          <Ionicons name="leaf" size={22} color="#fff" />
+        </View>
+        <View style={styles.createAiCopy}>
+          <Text style={styles.createAiTitle}>Free Music</Text>
+          <Text numberOfLines={1} style={styles.createAiSubtitle}>
+            Full songs · Creative Commons & public domain
+          </Text>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+      </Pressable>
+
       <View style={styles.segmented}>
-        {(['playlists', 'liked', 'ai'] as FilterTab[]).map((key) => (
+        {(['playlists', 'liked', 'ai', 'free'] as FilterTab[]).map((key) => (
           <Pressable key={key} onPress={() => setTab(key)}
             style={[styles.segmentBtn, tab === key && styles.segmentActive]}>
             <Text style={[styles.segmentText, tab === key && styles.segmentTextActive]}>
@@ -101,7 +124,9 @@ export default function LibraryScreen() {
                 ? `Playlists (${localPlaylists.length})`
                 : key === 'liked'
                   ? `Liked (${likedTracks.length})`
-                  : `AI Songs (${generatedTracks.length})`}
+                  : key === 'ai'
+                    ? `AI (${generatedTracks.length})`
+                    : `Free (${freeTracks.length})`}
             </Text>
           </Pressable>
         ))}
@@ -139,7 +164,7 @@ export default function LibraryScreen() {
               description="Tap the heart icon on any track to save it here, on this device." />
           }
         />
-      ) : (
+      ) : tab === 'ai' ? (
         <FlashList
           data={generatedTracks}
           keyExtractor={(item) => item.id}
@@ -150,6 +175,19 @@ export default function LibraryScreen() {
             <EmptyState icon="sparkles-outline" title="No AI songs yet"
               description="Generate a song and save it here, on this device."
               actionLabel="Create AI Song" onAction={() => router.push('/create-ai-song')} />
+          }
+        />
+      ) : (
+        <FlashList
+          data={freeTracks}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+          renderItem={({ item }) => <TrackRow track={item} contextQueue={freeTracks} />}
+          ListEmptyComponent={
+            <EmptyState icon="leaf-outline" title="No free songs saved yet"
+              description="Save Creative Commons / public-domain songs from Free Music; licence and attribution stay with each track."
+              actionLabel="Browse Free Music" onAction={() => router.push('/free-music')} />
           }
         />
       )}
@@ -229,6 +267,7 @@ const styles = StyleSheet.create({
     padding: spacing.lg, borderRadius: radii.lg,
     backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.borderSubtle,
   },
+  freeMusicIcon: { backgroundColor: '#1DB954' },
   createAiIcon: {
     width: 44, height: 44, borderRadius: 12, backgroundColor: colors.secondary,
     alignItems: 'center', justifyContent: 'center',

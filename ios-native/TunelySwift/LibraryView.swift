@@ -14,6 +14,18 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    NavigationLink {
+                        FreeMusicView()
+                    } label: {
+                        Label("Free Music", systemImage: "leaf.fill")
+                            .font(.headline)
+                    }
+                    Text("Full songs · Creative Commons & public domain")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(Theme.background)
+                }
                 if player.recentlyPlayed.isEmpty {
                     Section {
                         VStack(alignment: .leading, spacing: 8) {

@@ -9,6 +9,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { tunelyApi } from '@/services/api';
+import { playTestTone } from '@/services/audioDiagnostics';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useDiscordStore } from '@/stores/useDiscordStore';
 import { useLibraryStore } from '@/stores/useLibraryStore';
@@ -24,6 +25,10 @@ export default function ProfileScreen() {
   const likedCount = useLibraryStore((s) => s.likedTrackIds.length);
   const resetLibrary = useLibraryStore((s) => s.resetLibrary);
   const queueCount = usePlayerStore((s) => s.queue.length);
+  const volume = usePlayerStore((s) => s.volume);
+  const audioModeInfo = usePlayerStore((s) => s.audioModeInfo);
+  const playbackError = usePlayerStore((s) => s.playbackError);
+  const [testSoundNote, setTestSoundNote] = useState<string | null>(null);
   const clearPlayer = usePlayerStore((s) => s.clearPlayer);
   const backendUrl = useSettingsStore((s) => s.backendUrl);
   const setBackendUrl = useSettingsStore((s) => s.setBackendUrl);
@@ -244,6 +249,39 @@ export default function ProfileScreen() {
           >
             <Text style={styles.resetText}>Reset onboarding</Text>
           </Pressable>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>AUDIO</Text>
+          <Text style={styles.helper}>
+            {audioModeInfo} · App volume {Math.round(volume * 100)}%
+          </Text>
+          {playbackError ? (
+            <Text style={styles.helper}>Last playback error: {playbackError}</Text>
+          ) : null}
+          <View style={styles.rowActions}>
+            <Pressable
+              onPress={() => {
+                setTestSoundNote(null);
+                playTestTone(volume)
+                  .then(() => setTestSoundNote(
+                    'Test tone played — if you heard it, output is fine and any silence is the track preview/stream.'))
+                  .catch((err: unknown) => setTestSoundNote(
+                    `Test sound failed: ${err instanceof Error ? err.message : 'unknown error'}`));
+              }}
+              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Test sound"
+            >
+              <Ionicons name="volume-high" size={18} color={colors.accentText} />
+              <Text style={styles.primaryBtnText}>Test sound</Text>
+            </Pressable>
+          </View>
+          {testSoundNote ? <Text style={styles.helper}>{testSoundNote}</Text> : null}
+          <Text style={styles.helper}>
+            Playback ignores the silent switch. If Test sound is silent,
+            check the phone volume and output route (Bluetooth/AirPlay).
+          </Text>
         </View>
 
         <View style={styles.section}>

@@ -91,6 +91,10 @@ struct TrackRow: View {
     }
 
     private var subtitle: String {
+        if track.isFreeMusic, let license = track.license {
+            return "\(track.artistDisplay) · \(license)"
+                + (track.previewOnly ? " · preview" : " · full song")
+        }
         if let album = track.albumTitle, !album.isEmpty {
             return "\(track.artistDisplay) · \(album)"
         }

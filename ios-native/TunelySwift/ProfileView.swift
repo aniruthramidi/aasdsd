@@ -8,6 +8,7 @@ struct ProfileView: View {
     var body: some View {
         NavigationStack {
             List {
+                AudioDiagnosticsSection()
                 DiscordSection()
                 SpotifySection()
             }
@@ -405,5 +406,53 @@ private struct SpotifySection: View {
 
     private func searchAlbums() {
         Task { await spotify.searchAlbums(query: albumQuery) }
+    }
+}
+
+// MARK: - Audio diagnostics
+
+/// "Test sound" + audio-session state, so a silent phone can be told
+/// apart from a broken stream: if the tone plays, output/session are
+/// fine and the issue is the track's preview/audio URL.
+private struct AudioDiagnosticsSection: View {
+    @EnvironmentObject private var player: PlayerStore
+
+    var body: some View {
+        Section {
+            Button {
+                player.playTestSound()
+            } label: {
+                Label("Test sound", systemImage: "speaker.wave.2.fill")
+                    .font(.headline)
+            }
+            .listRowBackground(Theme.background)
+            Text(player.audioSessionInfo)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .listRowBackground(Theme.background)
+            Text(
+                "App volume: \(Int(player.volume * 100))%"
+                + (player.testSoundPlayed ? " · Test tone played" : "")
+            )
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .listRowBackground(Theme.background)
+            if let error = player.lastPlaybackError {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .listRowBackground(Theme.background)
+            }
+            Text(
+                "Playback uses the .playback audio session, so it plays "
+                + "even with the silent switch on. If Test sound is "
+                + "silent, check the phone volume and output route."
+            )
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .listRowBackground(Theme.background)
+        } header: {
+            Text("Audio")
+        }
     }
 }

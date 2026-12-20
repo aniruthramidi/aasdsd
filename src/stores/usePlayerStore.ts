@@ -17,13 +17,16 @@ interface PlayerState {
   seekNonce: number;
   seekTargetMs: number;
   /** preview = 30s iTunes preview, youtube = visible embed, generated = full AI audio_url. */
-  playbackMode: 'preview' | 'youtube' | 'generated';
+  playbackMode: 'preview' | 'youtube' | 'generated' | 'free';
   previewStatus: 'idle' | 'loading' | 'ready' | 'unavailable';
   previewArtworkUrl: string | null;
   previewDurationMs: number;
   volume: number;
   setVolume: (volume: number) => void;
-  setPlaybackMode: (mode: 'preview' | 'youtube' | 'generated', options?: { resetPosition?: boolean }) => void;
+  /** Audio-mode state for Profile diagnostics (set by PreviewAudioPlayer). */
+  audioModeInfo: string;
+  setAudioModeInfo: (info: string) => void;
+  setPlaybackMode: (mode: 'preview' | 'youtube' | 'generated' | 'free', options?: { resetPosition?: boolean }) => void;
   setPreviewState: (status: PlayerState['previewStatus'], artworkUrl: string | null) => void;
   playTrack: (track: Track, contextQueue?: Track[]) => void;
   togglePlayPause: () => void;
@@ -54,16 +57,18 @@ function persistVolume(volume: number) {
 export const NO_AUDIO =
   'This track has no playable source. Search YouTube Music for a real track.';
 
-/** YouTube tracks play via preview/embed; generated tracks via audioUrl. */
+/** YouTube tracks play via preview/embed; generated/free via audioUrl. */
 export function isPlayableTrack(track: Track | null | undefined): boolean {
   if (!track) return false;
   if (track.source === 'youtube') return true;
-  return track.source === 'generated' && Boolean(track.audioUrl);
+  return (track.source === 'generated' || track.source === 'free')
+    && Boolean(track.audioUrl);
 }
 
 function trackPatch(track: Track) {
   const playable = isPlayableTrack(track);
   const generated = track.source === 'generated';
+  const free = track.source === 'free';
   return {
     currentTrack: track,
     positionMs: 0,
@@ -72,10 +77,11 @@ function trackPatch(track: Track) {
     // No YouTube video screen by default: square artwork + 30s preview.
     // 'youtube' (visible embed) only when user taps 'Full song'.
     // Generated songs play their full audio_url headlessly instead.
-    playbackMode: generated ? ('generated' as const) : ('preview' as const),
-    previewStatus: generated && playable ? ('ready' as const) : ('idle' as const),
+    playbackMode: generated ? ('generated' as const)
+      : free ? ('free' as const) : ('preview' as const),
+    previewStatus: (generated || free) && playable ? ('ready' as const) : ('idle' as const),
     previewArtworkUrl: null,
-    previewDurationMs: generated ? track.durationMs : 30000,
+    previewDurationMs: generated || free ? track.durationMs : 30000,
   };
 }
 
@@ -97,6 +103,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   previewArtworkUrl: null,
   previewDurationMs: 30000,
   volume: 0.8,
+  audioModeInfo: 'Not configured yet',
+  setAudioModeInfo: (audioModeInfo) => set({ audioModeInfo }),
   setVolume: (volume) => {
     const clamped = Math.min(1, Math.max(0, volume));
     set({ volume: clamped });
@@ -104,6 +112,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   playTrack: (track, contextQueue) => {
+    // Never start silent because the volume slider was left at zero
+    // (incl. a persisted 0 from an earlier session).
+    if (get().volume < 0.05) get().setVolume(0.8);
     const baseQueue = contextQueue && contextQueue.length > 0 ? contextQueue : get().queue;
     const existingIndex = baseQueue.findIndex((item) => item.id === track.id);
     const nextQueue = existingIndex >= 0 ? baseQueue : [track, ...baseQueue];
@@ -125,6 +136,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       set({ isPlaying: false, playbackError: NO_AUDIO });
       return;
     }
+    if (!isPlaying && get().volume < 0.05) get().setVolume(0.8);
     set({ isPlaying: !isPlaying, playbackError: null });
   },
 
@@ -233,7 +245,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setPlaybackMode: (mode, options) => {
     // Generated songs only have the one (full-audio) mode; never let a
     // stray preview/youtube switch strand them without a player.
-    if (get().currentTrack?.source === 'generated' && mode !== 'generated') return;
+    const source = get().currentTrack?.source;
+    if (source === 'generated' && mode !== 'generated') return;
+    if (source === 'free' && mode !== 'free') return;
     set({
       playbackMode: mode,
       ...(options?.resetPosition === false ? {} : { positionMs: 0 }),
@@ -270,7 +284,10 @@ void getSecureItem(VOLUME_KEY)
   .then((saved) => {
     const parsed = saved == null ? NaN : Number(saved);
     if (Number.isFinite(parsed)) {
-      usePlayerStore.setState({ volume: Math.min(1, Math.max(0, parsed)) });
+      // A persisted 0 is treated as "muted by accident": restore to
+      // the audible default instead of launching silent.
+      const restored = Math.min(1, Math.max(0, parsed));
+      usePlayerStore.setState({ volume: restored < 0.05 ? 0.8 : restored });
     }
   })
   .catch(() => {});

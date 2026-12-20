@@ -23,6 +23,13 @@ struct Track: Identifiable, Hashable {
     var durationSeconds: Int?
     var year: String?
     var kind: Kind = .song
+    /// Free Music (CC/public-domain) direct full-audio file, when present.
+    var audioURL: URL?
+    var license: String?
+    var attribution: String?
+    /// openverse|archive|ccmixter|freesound|musopen|napster|7digital
+    var freeSource: String?
+    var previewOnly = false
 
     var artistDisplay: String { artist ?? "Unknown artist" }
 
@@ -34,8 +41,10 @@ struct Track: Identifiable, Hashable {
     }
 
     /// Only songs can go into the YouTube embed player; albums and
-    /// playlists are opened as track lists instead.
+    /// playlists are opened as track lists instead. Free Music tracks
+    /// play their direct audio file instead of a preview/embed.
     var isPlayable: Bool { kind == .song }
+    var isFreeMusic: Bool { freeSource != nil }
 }
 
 /// One timed lyric line, when the backend provides timestamps.

@@ -44,7 +44,8 @@ export function TrackRow({
       return;
     }
     if (!isCurrent) playTrack(track, contextQueue);
-    if ((track.source === 'youtube' || track.source === 'generated') && openPlayer) {
+    if ((track.source === 'youtube' || track.source === 'generated'
+      || track.source === 'free') && openPlayer) {
       router.push('/player');
     }
   };
@@ -89,6 +90,11 @@ export function TrackRow({
         <Text numberOfLines={1} style={styles.subtitle}>
           {track.artist} · {track.album}
         </Text>
+        {track.source === 'free' && track.license ? (
+          <Text numberOfLines={1} style={styles.license}>
+            {track.license}{track.previewOnly ? ' · preview' : ' · full song'}
+          </Text>
+        ) : null}
       </View>
 
       <Text style={styles.duration}>{formatDuration(track.durationMs)}</Text>
@@ -150,6 +156,11 @@ const styles = StyleSheet.create({
   subtitle: {
     ...typography.caption,
     color: colors.textSecondary,
+  },
+  license: {
+    ...typography.caption,
+    fontSize: 11,
+    color: colors.accent,
   },
   duration: {
     ...typography.caption,

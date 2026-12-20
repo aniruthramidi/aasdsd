@@ -21,9 +21,18 @@ export interface Track {
   bpm: number;
   artwork: ArtworkPalette;
   thumbnailUrl?: string;
-  source?: 'youtube' | 'generated';
-  /** Direct full-audio URL for AI-generated songs (expo-audio). */
+  source?: 'youtube' | 'generated' | 'free';
+  /** Direct full-audio URL for AI-generated / Free Music songs (expo-audio). */
   audioUrl?: string;
+  /** Free Music: CC/public-domain licence + attribution (shown in UI). */
+  license?: string;
+  licenseUrl?: string;
+  sourceUrl?: string;
+  attribution?: string;
+  /** Free Music origin: openverse|archive|ccmixter|freesound|musopen|napster|7digital. */
+  freeSource?: string;
+  /** Licensed preview only (Napster/7digital), not the full song. */
+  previewOnly?: boolean;
   /** Generated lyrics / style tags, when the backend returns them. */
   lyrics?: string;
   tags?: string;

@@ -45,6 +45,22 @@ returns `{taskId, status}`: by default `prompt` is a song description
 error}`. Upstream 401/402/429 pass through; other upstream failures
 are 502.
 
+Free Music (`/api/free-music/*`, `app/free_music.py`) is full songs that
+are Creative Commons / public domain, each with licence + attribution:
+Openverse (anonymous, or `OPENVERSE_CLIENT_ID`/`OPENVERSE_CLIENT_SECRET`
+for higher limits), Internet Archive (only CC/public-domain-licensed
+items, direct mp3/ogg/m4a), ccMixter, Freesound (needs free
+`FREESOUND_API_KEY`; HQ preview of the full sound) and Musopen
+(public-domain classical via the Archive `musopen` collection — Musopen
+has no direct public API). Napster (`NAPSTER_API_KEY`) and 7digital
+(`SEVENDIGITAL_API_KEY`/`SEVENDIGITAL_API_SECRET`) are licensed
+partnership catalogues: search/metadata + preview only, clear disabled
+status without keys, never fake playback. One failing source never
+500s — it reports in `error`/`errors`. Tracks normalize to
+`{id,title,artist,album,duration,durationMs,thumbnail,audioUrl,license,
+licenseUrl,source,sourceUrl,attribution,previewOnly,playable}` and are
+cached in memory for 1h.
+
 Discord linking uses OAuth2 `identify` (below). Tokens (Discord, and the
 deprecated Google ones) are stored server-side only
 (`backend/data/sessions.json`, gitignored, `0600`) and never sent to the
@@ -130,6 +146,9 @@ Public (no key, no login):
 | GET | `/api/spotify23/status` · `/search?q=&type=tracks\|albums\|artists\|playlists` · `/track/{id}` · `/album/{id}` · `/artist/{id}` · `/lyrics/{trackId}` | optional RapidAPI metadata/search/lyrics; needs `RAPIDAPI_KEY`, clear 503 without it; no download/stream |
 | GET | `/api/generate/status` | `{source:"musicapi", configured, available, reason}` |
 | POST | `/api/generate` | `{prompt, tags?, title?, customMode?, mv?}` → `{taskId, status}`; description mode unless `customMode` or title+tags (prompt = lyrics); needs `MUSICAPI_KEY`, clear 503 without it |
+| GET | `/api/free-music/status` | per-source `{configured, available, reason}` for openverse/archive/ccmixter/freesound/musopen/napster/7digital |
+| GET | `/api/free-music/search?q=&source=all\|openverse\|archive\|ccmixter\|freesound\|musopen\|napster\|7digital&limit=1..50` | normalized CC/public-domain full-audio tracks (+ licensed previews); `all` merges round-robin with per-source `errors` |
+| GET | `/api/free-music/{source}/search?q=&limit=` · `/{source}/status` | single-source search / status |
 | GET | `/api/generate/{taskId}` | poll → `{taskId, status, songs:[{id,title,audioUrl,imageUrl,durationSeconds,tags,lyrics}], error}` |
 | GET | `/api/search?q=&filter=songs\|albums\|artists\|playlists&limit=` | normalized results |
 | GET | `/api/songs/{videoId}` | song details |
