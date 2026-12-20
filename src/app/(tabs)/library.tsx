@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { FlashList } from '@shopify/flash-list';
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -16,6 +16,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { TrackRow } from '@/components/TrackRow';
 import { TRACK_BY_ID } from '@/data/catalog';
+import { isApiConfigured, tunelyApi } from '@/services/api';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
 import type { Playlist, Track } from '@/types/music';
@@ -28,6 +29,16 @@ export default function LibraryScreen() {
   const createPlaylist = useLibraryStore((state) => state.createPlaylist);
 
   const [tab, setTab] = useState<FilterTab>('playlists');
+  const [remotePlaylists, setRemotePlaylists] = useState<Playlist[] | null>(null);
+  const [remoteLiked, setRemoteLiked] = useState<Track[] | null>(null);
+
+  // Linked YouTube library from the backend when available; demo otherwise.
+  useEffect(() => {
+    if (!isApiConfigured) return;
+    tunelyApi.libraryPlaylists().then(setRemotePlaylists).catch(() => setRemotePlaylists(null));
+    tunelyApi.likedSongs().then(setRemoteLiked).catch(() => setRemoteLiked(null));
+  }, []);
+  const shownPlaylists = remotePlaylists ?? playlists;
   const [composerOpen, setComposerOpen] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
   const [draftDescription, setDraftDescription] = useState('');
@@ -41,6 +52,10 @@ export default function LibraryScreen() {
   );
 
   const handleCreatePlaylist = () => {
+    if (isApiConfigured && remotePlaylists) {
+      tunelyApi.createPlaylist(draftTitle.trim() || 'Untitled Playlist', draftDescription)
+        .then(() => tunelyApi.libraryPlaylists()).then(setRemotePlaylists).catch(() => {});
+    }
     const created = createPlaylist(draftTitle, draftDescription);
     setDraftTitle('');
     setDraftDescription('');
@@ -52,7 +67,7 @@ export default function LibraryScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScreenHeader
         title="Library"
-        subtitle={`${playlists.length} playlists · ${likedTracks.length} liked`}
+        subtitle={`${shownPlaylists.length} playlists · ${(remoteLiked ?? likedTracks).length} liked${remotePlaylists ? ' · YouTube' : ''}`}
         rightSlot={
           <Pressable
             onPress={() => setComposerOpen(true)}
@@ -76,7 +91,7 @@ export default function LibraryScreen() {
               tab === 'playlists' && styles.segmentTextActive,
             ]}
           >
-            Playlists ({playlists.length})
+            Playlists ({shownPlaylists.length})
           </Text>
         </Pressable>
         <Pressable
@@ -89,14 +104,14 @@ export default function LibraryScreen() {
               tab === 'liked' && styles.segmentTextActive,
             ]}
           >
-            Liked ({likedTracks.length})
+            Liked ({(remoteLiked ?? likedTracks).length})
           </Text>
         </Pressable>
       </View>
 
       {tab === 'playlists' ? (
         <FlashList
-          data={playlists}
+          data={shownPlaylists}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
@@ -111,12 +126,12 @@ export default function LibraryScreen() {
         />
       ) : (
         <FlashList
-          data={likedTracks}
+          data={remoteLiked ?? likedTracks}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
           renderItem={({ item }) => (
-            <TrackRow track={item} contextQueue={likedTracks} />
+            <TrackRow track={item} contextQueue={remoteLiked ?? likedTracks} />
           )}
           ListEmptyComponent={
             <EmptyState

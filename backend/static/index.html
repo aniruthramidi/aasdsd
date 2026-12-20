@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tunely API — web tester</title>
+<style>
+ body{font-family:system-ui,sans-serif;background:#0b0f14;color:#e8eef4;margin:0;padding:24px;max-width:960px;margin:auto}
+ h1{margin:.2em 0} .card{background:#141b24;border:1px solid #243140;border-radius:14px;padding:16px;margin:16px 0}
+ input,select,button{font:inherit;padding:9px 12px;border-radius:9px;border:1px solid #2c3a4a;background:#0f1620;color:#e8eef4}
+ button{background:#2ee59d;color:#06281a;font-weight:700;border:0;cursor:pointer}
+ button.ghost{background:#1c2836;color:#e8eef4} .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+ .item{display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid #1e2a38}
+ .item img{width:48px;height:48px;object-fit:cover;border-radius:8px;background:#223}
+ .muted{color:#93a5b5;font-size:.9em} pre{background:#0a0e13;border:1px solid #243140;border-radius:10px;padding:12px;overflow:auto;max-height:360px;font-size:12px}
+ code{background:#1c2836;padding:2px 6px;border-radius:6px}
+</style></head><body>
+<h1>🎵 Tunely API tester</h1>
+<p class="muted">YouTube Music via <code>ytmusicapi</code>. Public search needs no key.
+Library features need Google account linking (server must have
+<code>GOOGLE_CLIENT_ID/SECRET</code> in <code>backend/.env</code>).</p>
+
+<div class="card"><h2>Account</h2>
+ <div class="row"><span id="authStatus">checking…</span>
+ <button id="linkBtn">Link YouTube account</button>
+ <button id="logoutBtn" class="ghost">Unlink</button></div>
+ <p id="linkInfo" class="muted"></p></div>
+
+<div class="card"><h2>Search</h2>
+ <form id="searchForm" class="row">
+  <input id="q" placeholder="Song, artist, album…" size="32" required>
+  <select id="filter"><option value="">All</option><option>songs</option>
+  <option>albums</option><option>artists</option><option>playlists</option></select>
+  <button>Search</button></form>
+ <div id="results"></div></div>
+
+<div class="card"><h2>My library</h2>
+ <div class="row">
+  <button data-lib="playlists">My playlists</button>
+  <button data-lib="liked" class="ghost">Liked songs</button>
+  <button data-lib="songs" class="ghost">Library songs</button>
+  <button data-lib="albums" class="ghost">Albums</button>
+  <button data-lib="artists" class="ghost">Artists</button>
+  <button data-lib="history" class="ghost">History</button></div>
+ <div id="library"></div>
+ <h3>Create playlist</h3>
+ <form id="createForm" class="row">
+  <input id="plTitle" placeholder="Playlist title" required>
+  <input id="plDesc" placeholder="Description (optional)">
+  <select id="plPrivacy"><option>PRIVATE</option><option>PUBLIC</option><option>UNLISTED</option></select>
+  <button>Create</button></form></div>
+
+<div class="card"><h2>Raw JSON</h2><pre id="raw">Responses appear here.</pre></div>
+
+<script>
+const $=s=>document.querySelector(s);
+async function api(path,opts={}){const r=await fetch(path,{credentials:'same-origin',
+ headers:{'Content-Type':'application/json'},...opts});
+ const data=await r.json().catch(()=>({})); $('#raw').textContent=
+ JSON.stringify({status:r.status,...data},null,2); return {ok:r.ok,data};}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function render(el,items){el.innerHTML=items.length?items.map(it=>`
+ <div class="item">${it.thumbnailUrl?`<img src="${esc(it.thumbnailUrl)}" alt="">`:''}
+ <div style="flex:1"><b>${esc(it.title||it.name)}</b>
+ <div class="muted">${esc(it.type)}${it.artist?' · '+esc(it.artist):''}
+ ${it.trackCount!=null?' · '+it.trackCount+' tracks':''} · <code>${esc(it.id)}</code></div></div>
+ ${it.type==='song'?`<button class="ghost" onclick="likeSong('${esc(it.id)}')">♥ Like</button>`:''}
+ ${it.type==='playlist'?`<button class="ghost" onclick="likePlaylist('${esc(it.id)}')">♥ Like</button>
+ <button class="ghost" onclick="openPlaylist('${esc(it.id)}')">Open</button>`:''}
+ </div>`).join(''):'<p class="muted">Nothing here.</p>';}
+async function likeSong(id){await api(`/api/library/songs/${id}/like`,{method:'POST',body:'{"rating":"LIKE"}'});refreshAuth();}
+async function likePlaylist(id){await api(`/api/library/playlists/${id}/like`,{method:'POST',body:'{"rating":"LIKE"}'});}
+async function openPlaylist(id){const{data}=await api(`/api/playlists/${id}`);
+ render($('#library'),data.tracks||[]);}
+async function refreshAuth(){const{data}=await api('/api/auth/status');
+ $('#authStatus').textContent=data.linked?'✅ YouTube account linked':
+  data.authConfigured?'Not linked yet':'⚠️ Server missing GOOGLE_CLIENT_ID/SECRET (search still works)';
+ return data;}
+$('#linkBtn').onclick=async()=>{const{ok,data}=await api('/api/auth/start',{method:'POST'});
+ if(!ok){$('#linkInfo').textContent=data.detail||'Could not start linking.';return;}
+ $('#linkInfo').innerHTML=`Go to <a href="${esc(data.verificationUrl)}" target="_blank" rel="noopener">${esc(data.verificationUrl)}</a>
+ and enter code <b>${esc(data.userCode)}</b>, approve, then wait — checking automatically…`;
+ const iv=setInterval(async()=>{const r=await api('/api/auth/poll',{method:'POST'});
+  if(r.data.linked){clearInterval(iv);$('#linkInfo').textContent='Linked! Load your playlists below.';refreshAuth();}
+  else if(!r.ok){clearInterval(iv);$('#linkInfo').textContent=r.data.detail||'Linking failed.';}},
+  Math.max(3,data.interval||5)*1000);};
+$('#logoutBtn').onclick=async()=>{await api('/api/auth/logout',{method:'POST'});refreshAuth();};
+$('#searchForm').onsubmit=async e=>{e.preventDefault();
+ const f=$('#filter').value;const{data}=await api(
+ `/api/search?q=${encodeURIComponent($('#q').value)}${f?'&filter='+f:''}`);
+ render($('#results'),data.results||[]);};
+document.querySelectorAll('[data-lib]').forEach(b=>b.onclick=async()=>{
+ const{data}=await api('/api/library/'+b.dataset.lib);
+ render($('#library'),data.playlists||data.tracks||data.albums||data.artists||[]);});
+$('#createForm').onsubmit=async e=>{e.preventDefault();
+ const{ok}=await api('/api/library/playlists',{method:'POST',body:JSON.stringify({
+ title:$('#plTitle').value,description:$('#plDesc').value,privacy:$('#plPrivacy').value})});
+ if(ok)document.querySelector('[data-lib=playlists]').click();};
+refreshAuth();
+</script></body></html>

@@ -2,6 +2,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ScreenHeader } from '@/components/ScreenHeader';
+import { useEffect, useState } from 'react';
+import { isApiConfigured, tunelyApi } from '@/services/api';
 import { getOAuthConfig } from '@/services/auth';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useLibraryStore } from '@/stores/useLibraryStore';
@@ -20,6 +22,10 @@ export default function ProfileScreen() {
   const clearPlayer = usePlayerStore((state) => state.clearPlayer);
 
   const oauthConfigured = getOAuthConfig().isConfigured;
+  const [ytLinked, setYtLinked] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (isApiConfigured) tunelyApi.authStatus().then((s) => setYtLinked(s.linked)).catch(() => setYtLinked(null));
+  }, []);
 
   const initials = (user?.displayName ?? 'T')
     .split(' ')
@@ -63,6 +69,11 @@ export default function ProfileScreen() {
 
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>CONFIGURATION</Text>
+          <InfoRow
+            icon="logo-youtube"
+            title="YouTube Music (ytmusicapi)"
+            value={!isApiConfigured ? 'Backend not set' : ytLinked ? 'Account linked' : 'Search live · not linked'}
+          />
           <InfoRow
             icon="shield-checkmark-outline"
             title="OAuth PKCE"

@@ -39,3 +39,10 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Tunely backend
+backend/.venv/
+backend/data/
+backend/.env
+__pycache__/
+.pytest_cache/

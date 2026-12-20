@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ArtworkTile } from '@/components/ArtworkTile';
+import { isApiConfigured, tunelyApi } from '@/services/api';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
@@ -65,7 +66,11 @@ export function TrackRow({
         </View>
       ) : null}
 
-      <ArtworkTile artwork={track.artwork} size={48} borderRadius={10} showRing={false} />
+      {track.thumbnailUrl ? (
+        <Image source={{ uri: track.thumbnailUrl }} style={styles.thumb} />
+      ) : (
+        <ArtworkTile artwork={track.artwork} size={48} borderRadius={10} showRing={false} />
+      )}
 
       <View style={styles.meta}>
         <Text
@@ -82,7 +87,7 @@ export function TrackRow({
       <Text style={styles.duration}>{formatDuration(track.durationMs)}</Text>
 
       <Pressable
-        onPress={() => toggleLike(track.id)}
+        onPress={() => { toggleLike(track.id); if (track.source === 'youtube' && isApiConfigured) { tunelyApi.likeSong(track.id, isLiked ? 'INDIFFERENT' : 'LIKE').catch(() => {}); } }}
         hitSlop={10}
         style={styles.iconButton}
         accessibilityRole="button"
@@ -123,6 +128,7 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontVariant: ['tabular-nums'],
   },
+  thumb: { width: 48, height: 48, borderRadius: 10 },
   meta: {
     flex: 1,
     gap: 2,

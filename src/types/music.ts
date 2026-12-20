@@ -20,6 +20,8 @@ export interface Track {
   year: number;
   bpm: number;
   artwork: ArtworkPalette;
+  thumbnailUrl?: string;
+  source?: 'demo' | 'youtube';
 }
 
 export interface Playlist {
@@ -31,6 +33,8 @@ export interface Playlist {
   artwork: ArtworkPalette;
   isSystem?: boolean;
   updatedLabel: string;
+  thumbnailUrl?: string;
+  source?: 'demo' | 'youtube';
 }
 
 export interface UserProfile {
