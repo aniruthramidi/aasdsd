@@ -8,7 +8,7 @@ import { ArtworkTile } from '@/components/ArtworkTile';
 import { EmptyState } from '@/components/EmptyState';
 import { SkeletonRows } from '@/components/Skeleton';
 import { TrackRow } from '@/components/TrackRow';
-import { tunelyApi } from '@/services/api';
+import { TRENDING_PLAYLIST_ID, tunelyApi } from '@/services/api';
 import { useBackendUrl } from '@/stores/useSettingsStore';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
@@ -37,11 +37,34 @@ export default function PlaylistDetailScreen() {
       ?? remotePlaylists.find((item) => item.id === id),
     [playlists, remotePlaylists, id],
   );
+  const isTrending = id === TRENDING_PLAYLIST_ID;
   const isRemote = Boolean(backendUrl && id && !playlists.some((pl) => pl.id === id));
 
   const loadRemote = useCallback(async () => {
     if (!isRemote || !id) return;
     try {
+      if (isTrending) {
+        // Top Trending playlist card on Home: tracks come from charts.
+        const tracks = await tunelyApi.charts('IN');
+        const playlist: Playlist = {
+          id: TRENDING_PLAYLIST_ID,
+          title: 'Top Trending',
+          subtitle: 'Trending in India',
+          description: 'The most-played songs in India right now, from YouTube Music charts.',
+          trackIds: tracks.map((t) => t.id),
+          artwork: {
+            primary: '#3A1C1C', secondary: '#FF453A', glow: '#FF9F0A', icon: 'trending-up',
+          },
+          updatedLabel: 'YouTube Music charts',
+          thumbnailUrl: tracks[0]?.thumbnailUrl,
+          source: 'youtube',
+          trackCount: tracks.length,
+        };
+        setRemote({ playlist, tracks });
+        setError(null);
+        cacheRemoteTracks(tracks);
+        return;
+      }
       const result = await tunelyApi.playlist(id);
       setRemote(result);
       setError(null);
@@ -50,7 +73,7 @@ export default function PlaylistDetailScreen() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load this playlist.');
     }
-  }, [isRemote, id, cacheRemotePlaylists, cacheRemoteTracks]);
+  }, [isRemote, isTrending, id, cacheRemotePlaylists, cacheRemoteTracks]);
 
   useEffect(() => { const t = setTimeout(() => void loadRemote(), 0); return () => clearTimeout(t); }, [loadRemote]);
 
@@ -73,11 +96,21 @@ export default function PlaylistDetailScreen() {
             <Ionicons name="chevron-back" size={22} color={colors.textPrimary} />
           </Pressable>
         </View>
-        <EmptyState
-          icon="albums-outline"
-          title="Playlist not found"
-          description="This playlist may have been removed."
-        />
+        {error ? (
+          <EmptyState
+            icon="cloud-offline-outline"
+            title="Couldn't load playlist"
+            description={error}
+            actionLabel="Retry"
+            onAction={() => void loadRemote()}
+          />
+        ) : (
+          <EmptyState
+            icon="albums-outline"
+            title="Playlist not found"
+            description="This playlist may have been removed."
+          />
+        )}
       </SafeAreaView>
     );
   }

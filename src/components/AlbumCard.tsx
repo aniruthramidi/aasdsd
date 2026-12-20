@@ -2,6 +2,7 @@ import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ArtworkTile } from '@/components/ArtworkTile';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
 import type { Album } from '@/types/music';
+import { squareArtworkUrl } from '@/utils/artwork';
 
 interface AlbumCardProps {
   album: Album;
@@ -19,8 +20,9 @@ export function AlbumCard({ album, width = 152, onPress }: AlbumCardProps) {
     >
       {album.thumbnailUrl ? (
         <Image
-          source={{ uri: album.thumbnailUrl }}
-          style={{ width, height: width, borderRadius: radii.lg }}
+          source={{ uri: squareArtworkUrl(album.thumbnailUrl, Math.max(320, width * 2)) }}
+          style={{ width, height: width, aspectRatio: 1, borderRadius: radii.lg }}
+          resizeMode="cover"
         />
       ) : (
         <ArtworkTile

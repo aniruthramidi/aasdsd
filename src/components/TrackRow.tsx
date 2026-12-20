@@ -7,6 +7,7 @@ import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
 import type { Track } from '@/types/music';
+import { squareArtworkUrl } from '@/utils/artwork';
 import { formatDuration } from '@/utils/format';
 
 interface TrackRowProps {
@@ -72,7 +73,7 @@ export function TrackRow({
       ) : null}
 
       {track.thumbnailUrl ? (
-        <Image source={{ uri: track.thumbnailUrl }} style={styles.thumb} />
+        <Image source={{ uri: squareArtworkUrl(track.thumbnailUrl, 192) }} style={styles.thumb} resizeMode="cover" />
       ) : (
         <ArtworkTile artwork={track.artwork} size={48} borderRadius={10} showRing={false} />
       )}
@@ -133,7 +134,7 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontVariant: ['tabular-nums'],
   },
-  thumb: { width: 48, height: 48, borderRadius: 10 },
+  thumb: { width: 48, height: 48, aspectRatio: 1, borderRadius: 10 },
   meta: {
     flex: 1,
     gap: 2,

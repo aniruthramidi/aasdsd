@@ -57,8 +57,11 @@ Public (no key, no login):
 | GET | `/api/health` | status + whether Google linking is configured |
 | GET | `/api/search?q=&filter=songs\|albums\|artists\|playlists&limit=` | normalized results |
 | GET | `/api/songs/{videoId}` | song details |
+| GET | `/api/lyrics/{videoId}?title=&artist=&album=&durationSeconds=` | `{available, synced, lyrics, lines:[{timeMs,text}], source}` — YouTube Music timed lyrics, LRCLIB fallback, honest `available:false` |
 | GET | `/api/featured-albums?limit=` | real albums for Home/Search/Library |
+| GET | `/api/movie-hits?limit=&language=bollywood\|telugu\|tamil` | current-month movie-hit albums/playlists per language (`sections[]` + flat `albums`/`playlists`) |
 | GET | `/api/trending?country=IN` | trending tracks resolved from charts |
+| GET | `/api/trending-playlist?country=IN` | the trending playlist itself + tracks |
 | GET | `/api/albums/{browseId}` | album + tracks |
 | GET | `/api/artists/{channelId}` | artist + top songs/albums |
 | GET | `/api/playlists/{playlistId}` | playlist + tracks |
@@ -97,6 +100,13 @@ see `app/normalize.py`.
   URLs are intentionally not exposed.
 - Session store is a local JSON file — fine for dev/self-hosting single
   instance; swap for a real DB + encryption at rest before multi-user hosting.
+  On Vercel it defaults to `/tmp/tunely-data` (`TUNELY_DATA_DIR` overrides;
+  a read-only dir falls back to `/tmp`, then in-memory) — `/tmp` is ephemeral
+  per instance, so linking may not survive cold starts there. OAuth failures
+  return clear JSON (400 for `invalid_client`/`unauthorized_client`/
+  `access_denied` etc., 502 for upstream/network), never a plain-text 500.
+  Session cookie is HttpOnly, `SameSite=Lax`, `Path=/`, and `Secure` on
+  Vercel (override with `TUNELY_COOKIE_SECURE` / `TUNELY_COOKIE_SAMESITE`).
 - Serve over HTTPS in production and set a strong `TUNELY_SESSION_SECRET`;
   tighten `TUNELY_CORS_ORIGINS`.
 - While the Google consent screen is in *Testing*, only listed test users

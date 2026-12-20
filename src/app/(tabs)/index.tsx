@@ -2,55 +2,86 @@ import { Ionicons } from '@expo/vector-icons';
 import { FlashList } from '@shopify/flash-list';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Image, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import {
+  Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArtworkTile } from '@/components/ArtworkTile';
 import { SkeletonRows } from '@/components/Skeleton';
-import { TrackRow } from '@/components/TrackRow';
-import { tunelyApi } from '@/services/api';
+import {
+  TRENDING_PLAYLIST_ID, tunelyApi, type MovieHits,
+} from '@/services/api';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { useBackendUrl } from '@/stores/useSettingsStore';
 import { colors, spacing, typography } from '@/theme/tokens';
-import type { Album, Track } from '@/types/music';
+import type { Album, Playlist, Track } from '@/types/music';
+import { squareArtworkUrl } from '@/utils/artwork';
 
-const TOP_PICK_LABELS = ['We Recommend', 'Made for You', 'New for You', 'We Recommend'];
+const DISC_ARTWORK = {
+  primary: '#1C1C3A', secondary: '#0A84FF', glow: '#BF5AF2', icon: 'disc' as const,
+};
+const TRENDING_ARTWORK = {
+  primary: '#3A1C1C', secondary: '#FF453A', glow: '#FF9F0A', icon: 'trending-up' as const,
+};
+
+type MovieHitItem =
+  | { kind: 'album'; album: Album }
+  | { kind: 'playlist'; playlist: Playlist };
 
 export default function HomeScreen() {
   const recentTrackIds = useLibraryStore((state) => state.recentTrackIds);
   const remoteTracksById = useLibraryStore((state) => state.remoteTracksById);
   const cacheRemoteTracks = useLibraryStore((state) => state.cacheRemoteTracks);
+  const cacheRemotePlaylists = useLibraryStore((state) => state.cacheRemotePlaylists);
   const playTrack = usePlayerStore((state) => state.playTrack);
   const backendUrl = useBackendUrl();
 
-  const [charts, setCharts] = useState<Track[] | null>(null);
-  const [chartsError, setChartsError] = useState<string | null>(null);
-  const [albums, setAlbums] = useState<Album[] | null>(null);
-  const [albumsError, setAlbumsError] = useState<string | null>(null);
+  const monthLabel = useMemo(
+    () => new Date().toLocaleString('en', { month: 'long' }),
+    [],
+  );
+
+  const [movieHits, setMovieHits] = useState<MovieHits | null>(null);
+  const [movieHitsError, setMovieHitsError] = useState<string | null>(null);
+  const [trending, setTrending] = useState<Track[] | null>(null);
+  const [trendingError, setTrendingError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     if (!backendUrl) return;
-    const [chartsResult, albumsResult] = await Promise.allSettled([
+    const [hitsResult, trendingResult] = await Promise.allSettled([
+      tunelyApi.movieHits(monthLabel),
       tunelyApi.charts('IN'),
-      tunelyApi.featuredAlbums(20),
     ]);
-    if (chartsResult.status === 'fulfilled') {
-      setCharts(chartsResult.value.slice(0, 10));
-      cacheRemoteTracks(chartsResult.value);
-      setChartsError(null);
+    if (hitsResult.status === 'fulfilled') {
+      setMovieHits(hitsResult.value);
+      cacheRemotePlaylists(hitsResult.value.playlists);
+      setMovieHitsError(null);
     } else {
-      setChartsError(chartsResult.reason instanceof Error ? chartsResult.reason.message : 'Could not load charts.');
+      setMovieHitsError(
+        hitsResult.reason instanceof Error
+          ? hitsResult.reason.message
+          : 'Could not load movie hits.',
+      );
     }
-    if (albumsResult.status === 'fulfilled') {
-      setAlbums(albumsResult.value);
-      setAlbumsError(null);
+    if (trendingResult.status === 'fulfilled') {
+      setTrending(trendingResult.value);
+      cacheRemoteTracks(trendingResult.value);
+      setTrendingError(null);
     } else {
-      setAlbumsError(albumsResult.reason instanceof Error ? albumsResult.reason.message : 'Could not load albums.');
+      setTrendingError(
+        trendingResult.reason instanceof Error
+          ? trendingResult.reason.message
+          : 'Could not load trending tracks.',
+      );
     }
-  }, [backendUrl, cacheRemoteTracks]);
+  }, [backendUrl, cacheRemotePlaylists, cacheRemoteTracks, monthLabel]);
 
-  useEffect(() => { const t = setTimeout(() => void load(), 0); return () => clearTimeout(t); }, [load]);
+  useEffect(() => {
+    const t = setTimeout(() => void load(), 0);
+    return () => clearTimeout(t);
+  }, [load]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -58,84 +89,144 @@ export default function HomeScreen() {
     setRefreshing(false);
   }, [load]);
 
+  // Real history only: never backfill with charts or anything else.
   const recentTracks = useMemo(
-    () => recentTrackIds.map((id) => remoteTracksById[id]).filter((item): item is Track => Boolean(item && item.source === 'youtube')),
+    () => recentTrackIds
+      .map((id) => remoteTracksById[id])
+      .filter((item): item is Track => Boolean(item && item.source === 'youtube')),
     [recentTrackIds, remoteTracksById],
   );
-  const recentCards = recentTracks.length > 0 ? recentTracks : (charts ?? []);
 
-  const openAlbum = (album: Album) => router.push({ pathname: '/album/[id]', params: { id: album.id } });
+  const movieHitItems = useMemo<MovieHitItem[]>(() => {
+    // Interleave albums/playlists so neither buries the other; cap the rail.
+    const albums = (movieHits?.albums ?? []).map(
+      (album) => ({ kind: 'album' as const, album }),
+    );
+    const playlists = (movieHits?.playlists ?? []).map(
+      (playlist) => ({ kind: 'playlist' as const, playlist }),
+    );
+    const items: MovieHitItem[] = [];
+    for (let i = 0; i < Math.max(albums.length, playlists.length); i += 1) {
+      if (albums[i]) items.push(albums[i]);
+      if (playlists[i]) items.push(playlists[i]);
+    }
+    return items.slice(0, 30);
+  }, [movieHits]);
+
+  const openMovieHit = (item: MovieHitItem) => {
+    if (item.kind === 'album') {
+      router.push({ pathname: '/album/[id]', params: { id: item.album.id } });
+    } else {
+      router.push({ pathname: '/playlist/[id]', params: { id: item.playlist.id } });
+    }
+  };
 
   const errorCard = (message: string) => (
     <View style={styles.errorCard}>
       <Ionicons name="cloud-offline-outline" size={20} color={colors.warning} />
       <Text style={styles.errorText}>{message}</Text>
-      <Pressable onPress={() => void load()} hitSlop={8}>
+      <Pressable onPress={() => void load()} hitSlop={8} accessibilityRole="button" accessibilityLabel="Retry">
         <Text style={styles.sectionAction}>Retry</Text>
       </Pressable>
     </View>
   );
 
+  const squareCard = (
+    title: string,
+    subtitle: string,
+    thumbnailUrl: string | undefined,
+    onPress: () => void,
+    accessibilityLabel: string,
+  ) => (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.squareCard, pressed && styles.pressed]}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+    >
+      {thumbnailUrl ? (
+        <Image
+          source={{ uri: squareArtworkUrl(thumbnailUrl, 336) }}
+          style={styles.squareImage}
+          resizeMode="cover"
+        />
+      ) : (
+        <ArtworkTile artwork={DISC_ARTWORK} size={168} borderRadius={12} showRing={false} />
+      )}
+      <Text numberOfLines={1} style={styles.cardTitle}>{title}</Text>
+      <Text numberOfLines={1} style={styles.cardSubtitle}>{subtitle}</Text>
+    </Pressable>
+  );
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <FlashList
-        data={charts ?? []}
-        keyExtractor={(item) => item.id}
+      <ScrollView
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#fff" colors={['#fff']} />}
-        ListHeaderComponent={
-          <View>
-            <View style={styles.headerRow}>
-              <Text style={styles.homeTitle}>Home</Text>
-              <Pressable
-                onPress={() => router.push('/(tabs)/profile')}
-                style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}
-                accessibilityRole="button"
-                accessibilityLabel="Profile, Aniruth Reddy"
-              >
-                <Text style={styles.avatarText}>AR</Text>
-              </Pressable>
-            </View>
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor="#fff"
+            colors={['#fff']}
+          />
+        }
+      >
+        <View style={styles.headerRow}>
+          <Text style={styles.homeTitle}>Home</Text>
+          <Pressable
+            onPress={() => router.push('/(tabs)/profile')}
+            style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Profile, Aniruth Reddy"
+          >
+            <Text style={styles.avatarText}>AR</Text>
+          </Pressable>
+        </View>
 
-            <Text style={styles.sectionTitle}>Top Picks for You</Text>
-            {!albums && !albumsError ? (
-              <View style={styles.skeletonPad}><SkeletonRows count={2} /></View>
-            ) : albumsError && !albums ? (
-              errorCard(albumsError)
-            ) : (
-              <FlashList
-                data={albums ?? []}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyExtractor={(item) => item.id}
-                contentContainerStyle={styles.carouselContent}
-                ItemSeparatorComponent={() => <View style={{ width: spacing.md }} />}
-                renderItem={({ item, index }) => (
-                  <Pressable
-                    onPress={() => openAlbum(item)}
-                    style={({ pressed }) => [styles.topPickCard, pressed && styles.pressed]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Open album ${item.title} by ${item.artist}`}
-                  >
-                    {item.thumbnailUrl ? (
-                      <Image source={{ uri: item.thumbnailUrl }} style={styles.topPickImage} resizeMode="cover" />
-                    ) : (
-                      <ArtworkTile artwork={{ primary: '#1C1C3A', secondary: '#0A84FF', glow: '#BF5AF2', icon: 'disc' }} size={264} borderRadius={0} showRing={false} />
-                    )}
-                    <View style={styles.topPickShade} />
-                    <View style={styles.topPickCopy}>
-                      <Text style={styles.topPickLabel}>{TOP_PICK_LABELS[index % TOP_PICK_LABELS.length]}</Text>
-                      <Text numberOfLines={2} style={styles.topPickTitle}>{item.title}</Text>
-                      <Text numberOfLines={1} style={styles.topPickSubtitle}>
-                        {item.artist}{item.year ? ` · ${item.year}` : ''}
-                      </Text>
-                    </View>
-                  </Pressable>
-                )}
-              />
-            )}
+        {/* Movie Hits (current month) */}
+        <Text style={styles.sectionTitle}>{monthLabel} Movie Hits</Text>
+        {!movieHits && !movieHitsError ? (
+          <View style={styles.skeletonPad}><SkeletonRows count={2} /></View>
+        ) : movieHitsError && movieHitItems.length === 0 ? (
+          errorCard(movieHitsError)
+        ) : movieHitItems.length === 0 ? (
+          <Text style={styles.emptyNote}>
+            No movie hits came back from YouTube Music right now. Pull to refresh.
+          </Text>
+        ) : (
+          <FlashList
+            data={movieHitItems}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyExtractor={(item) =>
+              item.kind === 'album' ? `album-${item.album.id}` : `playlist-${item.playlist.id}`}
+            contentContainerStyle={styles.carouselContent}
+            ItemSeparatorComponent={() => <View style={{ width: spacing.md }} />}
+            renderItem={({ item }) =>
+              item.kind === 'album'
+                ? squareCard(
+                    item.album.title,
+                    `${item.album.artist}${item.album.year ? ` · ${item.album.year}` : ''}`,
+                    item.album.thumbnailUrl,
+                    () => openMovieHit(item),
+                    `Open album ${item.album.title} by ${item.album.artist}`,
+                  )
+                : squareCard(
+                    item.playlist.title,
+                    item.playlist.trackCount != null
+                      ? `${item.playlist.trackCount} tracks · ${item.playlist.subtitle}`
+                      : item.playlist.subtitle,
+                    item.playlist.thumbnailUrl,
+                    () => openMovieHit(item),
+                    `Open playlist ${item.playlist.title}`,
+                  )}
+          />
+        )}
 
+        {/* Recently Played: only when there is real listening history. */}
+        {recentTracks.length > 0 ? (
+          <>
             <Pressable
               style={styles.recentHeader}
               onPress={() => router.push('/(tabs)/library')}
@@ -145,53 +236,79 @@ export default function HomeScreen() {
               <Text style={styles.sectionTitle}>Recently Played</Text>
               <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
             </Pressable>
-
-            {recentCards.length > 0 ? (
-              <FlashList
-                data={recentCards}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyExtractor={(item) => `recent-${item.id}`}
-                contentContainerStyle={styles.carouselContent}
-                ItemSeparatorComponent={() => <View style={{ width: spacing.md }} />}
-                renderItem={({ item }) => (
-                  <Pressable
-                    onPress={() => { playTrack(item, recentCards); router.push('/player'); }}
-                    style={({ pressed }) => [styles.recentCard, pressed && styles.pressed]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Play ${item.title} by ${item.artist}`}
-                  >
-                    {item.thumbnailUrl ? (
-                      <Image source={{ uri: item.thumbnailUrl }} style={styles.recentImage} resizeMode="cover" />
-                    ) : (
-                      <ArtworkTile artwork={item.artwork} size={168} borderRadius={12} showRing={false} />
-                    )}
-                    <Text numberOfLines={1} style={styles.recentTitle}>{item.title}</Text>
-                    <Text numberOfLines={1} style={styles.recentArtist}>{item.artist}</Text>
-                  </Pressable>
+            <FlashList
+              data={recentTracks}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyExtractor={(item) => `recent-${item.id}`}
+              contentContainerStyle={styles.carouselContent}
+              ItemSeparatorComponent={() => <View style={{ width: spacing.md }} />}
+              renderItem={({ item }) =>
+                squareCard(
+                  item.title,
+                  item.artist,
+                  item.thumbnailUrl,
+                  () => { playTrack(item, recentTracks); router.push('/player'); },
+                  `Play ${item.title} by ${item.artist}`,
                 )}
+            />
+          </>
+        ) : null}
+
+        {/* Top Trending: one playlist card; the track list lives in the
+            playlist detail screen, not on Home. */}
+        <Text style={[styles.sectionTitle, styles.trendingTitle]}>Top Trending</Text>
+        {!trending && !trendingError ? (
+          <View style={styles.skeletonPad}><SkeletonRows count={2} /></View>
+        ) : trendingError && !trending ? (
+          errorCard(trendingError)
+        ) : (
+          <Pressable
+            onPress={() =>
+              router.push({
+                pathname: '/playlist/[id]',
+                params: { id: TRENDING_PLAYLIST_ID },
+              })}
+            style={({ pressed }) => [styles.trendingCard, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Open Top Trending playlist, trending in India"
+          >
+            {trending?.[0]?.thumbnailUrl ? (
+              <Image
+                source={{ uri: squareArtworkUrl(trending[0].thumbnailUrl, 336) }}
+                style={styles.trendingImage}
+                resizeMode="cover"
               />
             ) : (
-              <Text style={styles.emptyNote}>Play a song and it will show up here.</Text>
+              <ArtworkTile
+                artwork={TRENDING_ARTWORK}
+                size={120}
+                borderRadius={12}
+                showRing={false}
+              />
             )}
-
-            <View style={styles.trendingHeader}>
-              <Text style={styles.sectionTitle}>Trending in India</Text>
-              <Pressable onPress={() => void load()} hitSlop={8}>
-                <Text style={styles.sectionAction}>Refresh</Text>
-              </Pressable>
+            <View style={styles.trendingCopy}>
+              <Text style={styles.trendingLabel}>Playlist</Text>
+              <Text numberOfLines={2} style={styles.trendingName}>Top Trending</Text>
+              <Text numberOfLines={2} style={styles.trendingSubtitle}>
+                Trending in India
+                {trending && trending.length > 0 ? ` · ${trending.length} tracks` : ''}
+              </Text>
             </View>
-            {!charts && !chartsError ? (
-              <View style={styles.skeletonPad}><SkeletonRows count={4} /></View>
-            ) : chartsError && !charts ? (
-              errorCard(chartsError)
+            {trending && trending.length > 0 ? (
+              <Pressable
+                onPress={() => { playTrack(trending[0], trending); router.push('/player'); }}
+                hitSlop={10}
+                style={({ pressed }) => [styles.trendingPlay, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Play Top Trending"
+              >
+                <Ionicons name="play" size={22} color="#000" />
+              </Pressable>
             ) : null}
-          </View>
-        }
-        renderItem={({ item, index }) => (
-          <TrackRow track={item} index={index} contextQueue={charts ?? []} showIndex />
+          </Pressable>
         )}
-      />
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -215,30 +332,38 @@ const styles = StyleSheet.create({
     color: '#fff', paddingHorizontal: spacing.xl, marginBottom: spacing.md,
   },
   carouselContent: { paddingHorizontal: spacing.xl },
-  topPickCard: {
-    width: 264, height: 340, borderRadius: 16, overflow: 'hidden', backgroundColor: '#1C1C1E',
+  squareCard: { width: 168, gap: 3 },
+  squareImage: {
+    width: 168, height: 168, aspectRatio: 1, borderRadius: 12, backgroundColor: '#1C1C1E',
   },
-  topPickImage: { ...StyleSheet.absoluteFill, width: 264, height: 340 },
-  topPickShade: {
-    position: 'absolute', left: 0, right: 0, bottom: 0, height: 150,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-  },
-  topPickCopy: { position: 'absolute', left: 18, right: 18, bottom: 18, gap: 2 },
-  topPickLabel: { fontSize: 14, color: 'rgba(255,255,255,0.85)' },
-  topPickTitle: { fontSize: 19, lineHeight: 24, fontWeight: '700', color: '#fff' },
-  topPickSubtitle: { fontSize: 14, color: 'rgba(255,255,255,0.85)' },
+  cardTitle: { ...typography.subtitle, color: '#fff', marginTop: spacing.sm },
+  cardSubtitle: { ...typography.body, color: colors.textSecondary },
   recentHeader: {
     flexDirection: 'row', alignItems: 'center', gap: 2,
     marginTop: spacing.xxl,
   },
-  recentCard: { width: 168, gap: 3 },
-  recentImage: { width: 168, height: 168, borderRadius: 12, backgroundColor: '#1C1C1E' },
-  recentTitle: { ...typography.subtitle, color: '#fff', marginTop: spacing.sm },
-  recentArtist: { ...typography.body, color: colors.textSecondary },
-  emptyNote: { ...typography.body, color: colors.textSecondary, paddingHorizontal: spacing.xl },
-  trendingHeader: {
-    flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between',
-    paddingRight: spacing.xl, marginTop: spacing.xxl,
+  emptyNote: {
+    ...typography.body, color: colors.textSecondary, paddingHorizontal: spacing.xl,
+  },
+  trendingTitle: { marginTop: spacing.xxl },
+  trendingCard: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.lg,
+    marginHorizontal: spacing.xl, padding: spacing.md,
+    borderRadius: 16, backgroundColor: colors.surface,
+  },
+  trendingImage: {
+    width: 120, height: 120, aspectRatio: 1, borderRadius: 12, backgroundColor: '#1C1C1E',
+  },
+  trendingCopy: { flex: 1, gap: 2 },
+  trendingLabel: {
+    ...typography.micro, color: colors.textMuted,
+    textTransform: 'uppercase', letterSpacing: 1,
+  },
+  trendingName: { fontSize: 22, lineHeight: 27, fontWeight: '700', color: '#fff' },
+  trendingSubtitle: { ...typography.body, color: colors.textSecondary },
+  trendingPlay: {
+    width: 48, height: 48, borderRadius: 24, backgroundColor: '#fff',
+    alignItems: 'center', justifyContent: 'center',
   },
   sectionAction: { ...typography.caption, color: colors.accent, fontWeight: '600' },
   errorCard: {

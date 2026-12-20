@@ -22,7 +22,7 @@ interface PlayerState {
   previewDurationMs: number;
   volume: number;
   setVolume: (volume: number) => void;
-  setPlaybackMode: (mode: 'preview' | 'youtube') => void;
+  setPlaybackMode: (mode: 'preview' | 'youtube', options?: { resetPosition?: boolean }) => void;
   setPreviewState: (status: PlayerState['previewStatus'], artworkUrl: string | null) => void;
   playTrack: (track: Track, contextQueue?: Track[]) => void;
   togglePlayPause: () => void;
@@ -35,7 +35,7 @@ interface PlayerState {
   addToQueue: (track: Track) => void;
   clearPlayer: () => void;
   setPlayerExpanded: (expanded: boolean) => void;
-  setPlaybackError: (message: string | null) => void;
+  setPlaybackError: (message: string | null, options?: { keepPlaying?: boolean }) => void;
   setPlayingFromEmbed: (playing: boolean) => void;
   setPositionFromEmbed: (positionMs: number, durationMs?: number) => void;
   handleEmbedEnded: () => void;
@@ -60,7 +60,9 @@ function trackPatch(track: Track) {
     positionMs: 0,
     isPlaying: playable,
     playbackError: playable ? null : NO_AUDIO,
-    playbackMode: 'preview' as const,
+    // Full song first: the visible official YouTube embed is the default.
+    // 'preview' (30s) is only entered if that embed errors.
+    playbackMode: 'youtube' as const,
     previewStatus: 'idle' as const,
     previewArtworkUrl: null,
     previewDurationMs: 30000,
@@ -80,7 +82,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   playbackNonce: 0,
   seekNonce: 0,
   seekTargetMs: 0,
-  playbackMode: 'preview',
+  playbackMode: 'youtube',
   previewStatus: 'idle',
   previewArtworkUrl: null,
   previewDurationMs: 30000,
@@ -96,6 +98,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const existingIndex = baseQueue.findIndex((item) => item.id === track.id);
     const nextQueue = existingIndex >= 0 ? baseQueue : [track, ...baseQueue];
     useLibraryStore.getState().recordPlayed(track.id);
+    // Cache so Recently Played can resolve real history later.
+    useLibraryStore.getState().cacheRemoteTracks(nextQueue);
     set((state) => ({
       ...trackPatch(track),
       queue: nextQueue,
@@ -208,11 +212,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }),
 
   setPlayerExpanded: (expanded) => set({ playerExpanded: expanded }),
-  setPlaybackError: (message) =>
-    set(message ? { playbackError: message, isPlaying: false } : { playbackError: null }),
+  setPlaybackError: (message, options) =>
+    set(message
+      ? { playbackError: message, ...(options?.keepPlaying ? {} : { isPlaying: false }) }
+      : { playbackError: null }),
   setPlayingFromEmbed: (playing) => set({ isPlaying: playing }),
-  setPlaybackMode: (mode) =>
-    set({ playbackMode: mode, positionMs: 0, playbackError: null, isPlaying: true }),
+  setPlaybackMode: (mode, options) =>
+    set({
+      playbackMode: mode,
+      ...(options?.resetPosition === false ? {} : { positionMs: 0 }),
+      playbackError: null,
+      isPlaying: true,
+    }),
   setPreviewState: (previewStatus, previewArtworkUrl) =>
     set({ previewStatus, previewArtworkUrl }),
   setPositionFromEmbed: (positionMs, durationMs) => {

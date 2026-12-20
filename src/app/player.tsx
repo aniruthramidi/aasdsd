@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Image,
   LayoutChangeEvent,
   Linking,
-  PanResponder,
+  type GestureResponderEvent,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -19,12 +20,14 @@ import { ArtworkTile } from '@/components/ArtworkTile';
 import { EmptyState } from '@/components/EmptyState';
 import { TrackRow } from '@/components/TrackRow';
 import { YouTubeEmbedPlayer } from '@/components/YouTubeEmbedPlayer';
-import { isApiConfigured, tunelyApi } from '@/services/api';
+import { isApiConfigured, tunelyApi, type LyricsResult } from '@/services/api';
 import { highResArtwork } from '@/services/preview';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { colors, spacing, typography } from '@/theme/tokens';
 import { formatDuration } from '@/utils/format';
+
+const lyricsCache = new Map<string, LyricsResult>();
 
 export default function PlayerModal() {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
@@ -39,7 +42,6 @@ export default function PlayerModal() {
   const seekTo = usePlayerStore((s) => s.seekTo);
   const playbackError = usePlayerStore((s) => s.playbackError);
   const playbackMode = usePlayerStore((s) => s.playbackMode);
-  const setPlaybackMode = usePlayerStore((s) => s.setPlaybackMode);
   const previewStatus = usePlayerStore((s) => s.previewStatus);
   const previewArtworkUrl = usePlayerStore((s) => s.previewArtworkUrl);
   const previewDurationMs = usePlayerStore((s) => s.previewDurationMs);
@@ -54,28 +56,54 @@ export default function PlayerModal() {
 
   const { width } = useWindowDimensions();
   const [barWidth, setBarWidth] = useState(0);
-  const [volumeWidth, setVolumeWidth] = useState(0);
   const [showQueue, setShowQueue] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
-  const [showLyricsNote, setShowLyricsNote] = useState(false);
-  const volumePan = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: (e) => {
-          if (volumeWidth > 0)
-            setVolume(Math.min(1, Math.max(0, e.nativeEvent.locationX / volumeWidth)));
-        },
-        onPanResponderMove: (e) => {
-          if (volumeWidth > 0)
-            setVolume(Math.min(1, Math.max(0, e.nativeEvent.locationX / volumeWidth)));
-        },
-        onPanResponderTerminationRequest: () => false,
-      }),
-    [setVolume, volumeWidth],
-  );
-  const scrollRef = useRef<{ scrollToEnd: (o?: { animated?: boolean }) => void } | null>(null);
+  const [showLyrics, setShowLyrics] = useState(false);
+  const [lyricsState, setLyricsState] = useState<{
+    trackId: string;
+    status: 'loading' | 'ready' | 'error';
+    result: LyricsResult | null;
+  } | null>(null);
+  const lyricsYRef = useRef(0);
+  // Width in a ref (not state) so the responder never reads a stale 0, and
+  // the track/fill/thumb are pointerEvents="none" so locationX is always
+  // relative to the full-width hit area: tap anywhere sets the volume.
+  const volumeWidthRef = useRef(0);
+  const applyVolumeX = (e: GestureResponderEvent) => {
+    const width = volumeWidthRef.current;
+    if (width > 0) {
+      setVolume(Math.min(1, Math.max(0, e.nativeEvent.locationX / width)));
+    }
+  };
+  const scrollRef = useRef<{
+    scrollToEnd: (o?: { animated?: boolean }) => void;
+    scrollTo: (o: { y: number; animated?: boolean }) => void;
+  } | null>(null);
+
+  // Fetch lyrics when the lyrics view is opened (and on track change
+  // while it stays open). Unavailable is an honest, normal result.
+  const lyricsTrackId = currentTrack?.id;
+  const lyricsTitle = currentTrack?.title;
+  const lyricsArtist = currentTrack?.artist;
+  useEffect(() => {
+    if (!showLyrics || !lyricsTrackId || !lyricsTitle) return;
+    if (lyricsCache.has(lyricsTrackId)) return;
+    let cancelled = false;
+    tunelyApi
+      .lyrics({ id: lyricsTrackId, title: lyricsTitle, artist: lyricsArtist ?? '' })
+      .then((result) => {
+        lyricsCache.set(lyricsTrackId, result);
+        if (!cancelled) {
+          setLyricsState({ trackId: lyricsTrackId, status: 'ready', result });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLyricsState({ trackId: lyricsTrackId, status: 'error', result: null });
+        }
+      });
+    return () => { cancelled = true; };
+  }, [showLyrics, lyricsTrackId, lyricsTitle, lyricsArtist]);
 
   useFocusEffect(
     useCallback(() => {
@@ -111,15 +139,31 @@ export default function PlayerModal() {
     if (barWidth <= 0) return;
     seekTo(Math.min(1, Math.max(0, x / barWidth)) * displayDurationMs);
   };
-  const onVolumeLayout = (e: LayoutChangeEvent) => setVolumeWidth(e.nativeEvent.layout.width);
+  const onVolumeLayout = (e: LayoutChangeEvent) => { volumeWidthRef.current = e.nativeEvent.layout.width; };
 
-  const toggleFullSong = () => {
-    const next = playbackMode === 'youtube' ? 'preview' : 'youtube';
-    setPlaybackMode(next);
-    if (next === 'youtube') {
-      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 350);
+  const toggleLyrics = () => {
+    const next = !showLyrics;
+    setShowLyrics(next);
+    if (next) {
+      setTimeout(
+        () => scrollRef.current?.scrollTo({ y: Math.max(0, lyricsYRef.current - 24), animated: true }),
+        350,
+      );
     }
   };
+
+  const cachedLyrics = lyricsCache.get(currentTrack.id);
+  const lyrics = lyricsState?.trackId === currentTrack.id
+    ? lyricsState
+    : cachedLyrics
+      ? { trackId: currentTrack.id, status: 'ready' as const, result: cachedLyrics }
+      : { trackId: currentTrack.id, status: 'loading' as const, result: null };
+  const lyricLines = lyrics?.result?.lines ?? [];
+  const activeLyricIndex = lyricLines.reduce(
+    (active, line, index) =>
+      line.startMs != null && positionMs >= line.startMs ? index : active,
+    -1,
+  );
 
   return (
     <View style={styles.root}>
@@ -215,7 +259,7 @@ export default function PlayerModal() {
               accessibilityRole="adjustable"
               accessibilityLabel="Track progress"
             >
-              <View style={styles.progressTrack}>
+              <View style={styles.progressTrack} pointerEvents="none">
                 <View style={[styles.progressFill, { width: `${progress * 100}%` }]} />
               </View>
             </Pressable>
@@ -247,7 +291,14 @@ export default function PlayerModal() {
               <Ionicons name={volume === 0 ? 'volume-mute' : 'volume-low'} size={18} color="rgba(255,255,255,0.75)" />
             </Pressable>
             <View
-              {...volumePan.panHandlers}
+              onStartShouldSetResponder={() => true}
+              onStartShouldSetResponderCapture={() => true}
+              onMoveShouldSetResponder={() => true}
+              onMoveShouldSetResponderCapture={() => true}
+              onResponderGrant={applyVolumeX}
+              onResponderMove={applyVolumeX}
+              onResponderRelease={applyVolumeX}
+              onResponderTerminationRequest={() => false}
               onLayout={onVolumeLayout}
               style={styles.volumeHit}
               accessibilityRole="adjustable"
@@ -258,7 +309,7 @@ export default function PlayerModal() {
                 setVolume(volume + (e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1))
               }
             >
-              <View style={styles.volumeTrack}>
+              <View style={styles.volumeTrack} pointerEvents="none">
                 <View style={[styles.volumeFill, { width: `${volume * 100}%` }]} />
                 <View style={[styles.volumeThumb, { left: `${volume * 100}%` }]} />
               </View>
@@ -268,25 +319,55 @@ export default function PlayerModal() {
             </Pressable>
           </View>
 
+          {/* Full song by default: the official YouTube embed, always
+              visible below the square art and controls. It stays mounted
+              (with its error) even if playback falls back to the preview. */}
+          {currentTrack.source === 'youtube' ? (
+            <YouTubeEmbedPlayer variant="expanded" />
+          ) : null}
+
+          {currentTrack.source === 'youtube' ? (
+            <Text style={styles.noteText}>
+              {playbackMode === 'preview'
+                ? previewStatus === 'loading'
+                  ? 'Loading 30-second preview…'
+                  : previewStatus === 'unavailable'
+                    ? 'No preview available for this track'
+                    : '30-second preview via Apple Music (YouTube embed unavailable)'
+                : 'Full song via the official YouTube player above'}
+            </Text>
+          ) : null}
+
+          {playbackError && currentTrack.source !== 'youtube' ? (
+            <View style={styles.errorNotice}>
+              <Ionicons name="alert-circle-outline" size={18} color={colors.warning} />
+              <Text style={styles.errorText}>{playbackError}</Text>
+            </View>
+          ) : null}
+
           <View style={styles.bottomRow}>
             <Pressable
-              onPress={() => setShowLyricsNote((v) => !v)}
+              onPress={toggleLyrics}
               hitSlop={12}
               accessibilityRole="button"
-              accessibilityLabel="Lyrics"
-            >
-              <Ionicons name="chatbubble-ellipses-outline" size={26} color="rgba(255,255,255,0.85)" />
-            </Pressable>
-            <Pressable
-              onPress={toggleFullSong}
-              hitSlop={12}
-              accessibilityRole="button"
-              accessibilityLabel={playbackMode === 'youtube' ? 'Back to preview' : 'Play full song'}
+              accessibilityLabel={showLyrics ? 'Hide lyrics' : 'Show lyrics'}
             >
               <Ionicons
-                name="radio-outline"
-                size={28}
-                color={playbackMode === 'youtube' ? colors.accent : 'rgba(255,255,255,0.85)'}
+                name="chatbubble-ellipses-outline"
+                size={26}
+                color={showLyrics ? colors.accent : 'rgba(255,255,255,0.85)'}
+              />
+            </Pressable>
+            <Pressable
+              onPress={toggleShuffle}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel="Toggle shuffle"
+            >
+              <Ionicons
+                name="shuffle"
+                size={26}
+                color={shuffle ? colors.accent : 'rgba(255,255,255,0.85)'}
               />
             </Pressable>
             <Pressable
@@ -302,39 +383,58 @@ export default function PlayerModal() {
             </Pressable>
           </View>
 
-          {showLyricsNote ? (
-            <Text style={styles.noteText}>Lyrics aren’t available for this track yet.</Text>
-          ) : null}
-
-          {currentTrack.source === 'youtube' ? (
-            <Text style={styles.noteText}>
-              {playbackMode === 'preview'
-                ? previewStatus === 'loading'
-                  ? 'Loading 30-second preview…'
-                  : '30-second preview via Apple Music · tap the middle icon for the full song'
-                : 'Full song via the official YouTube player below'}
-            </Text>
-          ) : null}
-
-          {playbackError ? (
-            <View style={styles.errorNotice}>
-              <Ionicons name="alert-circle-outline" size={18} color={colors.warning} />
-              <Text style={styles.errorText}>{playbackError}</Text>
-              {currentTrack.source === 'youtube' ? (
-                <Pressable
-                  onPress={() => void Linking.openURL(`https://www.youtube.com/watch?v=${currentTrack.id}`)}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Open in YouTube"
-                >
-                  <Text style={styles.errorAction}>Open in YouTube</Text>
-                </Pressable>
-              ) : null}
+          {showLyrics ? (
+            <View
+              style={styles.lyricsSection}
+              onLayout={(e) => { lyricsYRef.current = e.nativeEvent.layout.y; }}
+            >
+              <Text style={styles.lyricsHeading}>Lyrics</Text>
+              {!lyrics || lyrics.status === 'loading' ? (
+                <View style={styles.lyricsLoading}>
+                  <ActivityIndicator color={colors.accent} />
+                  <Text style={styles.lyricsMuted}>Loading lyrics…</Text>
+                </View>
+              ) : lyrics.status === 'error' ? (
+                <Text style={styles.lyricsMuted}>
+                  Couldn’t load lyrics right now. Check your connection and try again.
+                </Text>
+              ) : !lyrics.result?.available ? (
+                <Text style={styles.lyricsMuted}>
+                  Lyrics aren’t available for this track.
+                </Text>
+              ) : lyricLines.length > 0 ? (
+                <>
+                  {lyricLines.map((line, index) => (
+                    <Pressable
+                      key={`${index}-${line.startMs ?? 'x'}`}
+                      disabled={line.startMs == null}
+                      onPress={() => { if (line.startMs != null) seekTo(line.startMs); }}
+                      accessibilityRole={line.startMs != null ? 'button' : undefined}
+                      accessibilityLabel={line.startMs != null ? `Seek to: ${line.text}` : undefined}
+                    >
+                      <Text
+                        style={[
+                          styles.lyricLine,
+                          index === activeLyricIndex && styles.lyricLineActive,
+                        ]}
+                      >
+                        {line.text}
+                      </Text>
+                    </Pressable>
+                  ))}
+                  {lyrics.result.source ? (
+                    <Text style={styles.lyricsSource}>Lyrics via {lyrics.result.source}</Text>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <Text style={styles.lyricLine}>{lyrics.result.lyrics}</Text>
+                  {lyrics.result.source ? (
+                    <Text style={styles.lyricsSource}>Lyrics via {lyrics.result.source}</Text>
+                  ) : null}
+                </>
+              )}
             </View>
-          ) : null}
-
-          {currentTrack.source === 'youtube' && playbackMode === 'youtube' ? (
-            <YouTubeEmbedPlayer variant="expanded" />
           ) : null}
 
           {showQueue && queue.length > 0 ? (
@@ -403,7 +503,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: spacing.md,
     paddingHorizontal: spacing.xxl, marginTop: 40,
   },
-  volumeHit: { flex: 1, paddingVertical: spacing.md, justifyContent: 'center' },
+  volumeHit: { flex: 1, paddingVertical: spacing.lg, justifyContent: 'center' },
   volumeTrack: {
     height: 5, borderRadius: 3, justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.25)',
@@ -417,7 +517,7 @@ const styles = StyleSheet.create({
   volumeFill: { height: '100%', borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.9)' },
   bottomRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 64, marginTop: 36,
+    paddingHorizontal: 64, marginTop: spacing.xl,
   },
   noteText: {
     ...typography.micro, color: 'rgba(255,255,255,0.5)',
@@ -430,6 +530,20 @@ const styles = StyleSheet.create({
   },
   errorText: { ...typography.caption, color: 'rgba(255,255,255,0.85)', flex: 1, lineHeight: 17 },
   errorAction: { ...typography.caption, color: colors.accent, fontWeight: '700' },
+  lyricsSection: {
+    marginTop: spacing.xxl, paddingHorizontal: spacing.xxl, gap: spacing.sm,
+  },
+  lyricsHeading: { ...typography.section, color: '#fff', marginBottom: spacing.xs },
+  lyricsLoading: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  lyricsMuted: { ...typography.body, color: 'rgba(255,255,255,0.6)', lineHeight: 20 },
+  lyricLine: {
+    fontSize: 19, lineHeight: 27, fontWeight: '600',
+    color: 'rgba(255,255,255,0.45)',
+  },
+  lyricLineActive: { color: '#fff', fontSize: 21, lineHeight: 29 },
+  lyricsSource: {
+    ...typography.micro, color: 'rgba(255,255,255,0.4)', marginTop: spacing.md,
+  },
   queueSection: { marginTop: spacing.xxl, gap: spacing.xs },
   queueHeading: {
     ...typography.section, color: '#fff',

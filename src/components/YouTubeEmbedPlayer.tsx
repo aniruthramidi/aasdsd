@@ -20,7 +20,10 @@ import { colors, spacing, typography } from '@/theme/tokens';
  * UNDER the modal and is invisible (the "no video box" bug). Only one
  * instance mounts at a time (MiniPlayer yields while player is expanded)
  * and playback resumes from the stored position on remount.
- * No stream extraction — playback is YouTube's own embed.
+ * No stream extraction — playback is YouTube's own embed. This is the
+ * default full-song player and is never hidden to play audio secretly:
+ * only if the embed itself errors does playback fall back to the legal
+ * 30-second preview, with this frame (and its error) still visible.
  */
 
 function embedHtml(videoId: string, startSeconds: number, initialVolume: number): string {
@@ -92,10 +95,12 @@ export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }
   const setPlayingFromEmbed = usePlayerStore((s) => s.setPlayingFromEmbed);
   const setPositionFromEmbed = usePlayerStore((s) => s.setPositionFromEmbed);
   const setPlaybackError = usePlayerStore((s) => s.setPlaybackError);
+  const setPlaybackMode = usePlayerStore((s) => s.setPlaybackMode);
   const handleEmbedEnded = usePlayerStore((s) => s.handleEmbedEnded);
 
   const webRef = useRef<{ injectJavaScript: (js: string) => void } | null>(null);
   const readyRef = useRef(false);
+  const failedKeyRef = useRef('');
   const [statusState, setStatusState] = useState<{
     key: string;
     status: 'loading' | 'ready' | 'error';
@@ -121,8 +126,9 @@ export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }
 
   useEffect(() => {
     if (!videoId || !readyRef.current) return;
+    if (failedKeyRef.current === mountKey) return;
     inject(isPlaying ? 'play' : 'pause');
-  }, [isPlaying, videoId]);
+  }, [isPlaying, videoId, mountKey]);
 
   useEffect(() => {
     if (!readyRef.current) return;
@@ -135,6 +141,21 @@ export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }
   }, [seekNonce, seekTargetMs]);
 
   if (!videoId) return null;
+
+  const handleEmbedError = (message: string) => {
+    setStatus('error');
+    if (failedKeyRef.current === mountKey) return;
+    failedKeyRef.current = mountKey;
+    // Full song failed in the embed: fall back to the 30s preview.
+    // The embed frame stays visible with this notice. (Guarded so a
+    // remounted embed erroring again doesn't restart the preview.)
+    if (usePlayerStore.getState().playbackMode === 'youtube') {
+      setPlaybackMode('preview');
+    }
+    setPlaybackError(`${message} Playing the 30-second preview instead.`, {
+      keepPlaying: true,
+    });
+  };
 
   const onMessage = (event: WebViewMessageEvent) => {
     try {
@@ -153,6 +174,12 @@ export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }
       } else if (msg.type === 'state') {
         if (msg.state === 1) {
           setStatus('ready');
+          if (usePlayerStore.getState().playbackMode === 'preview') {
+            // Embed is playing (recovered, or remounted in the expanded
+            // player): hand playback back to it, pause the preview.
+            failedKeyRef.current = '';
+            setPlaybackMode('youtube', { resetPosition: false });
+          }
           setPlayingFromEmbed(true);
         } else if (msg.state === 2) setPlayingFromEmbed(false);
         else if (msg.state === 0) handleEmbedEnded();
@@ -162,8 +189,7 @@ export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }
           Math.round((msg.duration ?? 0) * 1000),
         );
       } else if (msg.type === 'error') {
-        setStatus('error');
-        setPlaybackError(
+        handleEmbedError(
           ERROR_MESSAGES[msg.code ?? -1] ??
             'YouTube could not play this track in the embed.',
         );
@@ -195,10 +221,9 @@ export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }
         onLoadStart={() => {
           readyRef.current = false;
         }}
-        onError={() => {
-          setStatus('error');
-          setPlaybackError('Could not load the YouTube player. Check your connection.');
-        }}
+        onError={() =>
+          handleEmbedError('Could not load the YouTube player. Check your connection.')
+        }
       />
       {status !== 'ready' ? (
         <View style={styles.placeholder} pointerEvents="box-none">

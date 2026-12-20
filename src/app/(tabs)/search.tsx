@@ -15,11 +15,11 @@ import {
   apiPlaylistToPlaylist, apiSongToTrack, tunelyApi,
   type ApiSearchResult, type SearchFilter,
 } from '@/services/api';
-import type { Album } from '@/types/music';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { useBackendUrl } from '@/stores/useSettingsStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
+import { squareArtworkUrl } from '@/utils/artwork';
 
 type Chip = 'all' | SearchFilter;
 const CHIPS: { key: Chip; label: string }[] = [
@@ -42,7 +42,6 @@ export default function SearchScreen() {
   const [searching, setSearching] = useState(false);
   const [errorSet, setErrorSet] = useState<{ key: string; message: string } | null>(null);
   const [retryTick, setRetryTick] = useState(0);
-  const [featuredAlbums, setFeaturedAlbums] = useState<Album[] | null>(null);
   const requestId = useRef(0);
 
   const runSearch = useCallback(async (q: string, filter: Chip) => {
@@ -68,15 +67,6 @@ export default function SearchScreen() {
     const t = setTimeout(() => void runSearch(q, chip), 450);
     return () => clearTimeout(t);
   }, [query, chip, backendUrl, runSearch, retryTick]);
-
-  useEffect(() => {
-    if (!backendUrl) return;
-    let cancelled = false;
-    tunelyApi.featuredAlbums(20)
-      .then((albums) => { if (!cancelled) setFeaturedAlbums(albums); })
-      .catch(() => { if (!cancelled) setFeaturedAlbums([]); });
-    return () => { cancelled = true; };
-  }, [backendUrl]);
 
   const searchKey = `${chip}:${query.trim()}`;
   const results = resultSet?.key === searchKey ? resultSet.results : null;
@@ -137,6 +127,7 @@ export default function SearchScreen() {
         </View>
       </View>
 
+      {query.trim().length > 0 ? (
       <ScrollView horizontal showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.chipBar} style={styles.chipBarWrap}>
         {CHIPS.map((item) => {
@@ -153,6 +144,7 @@ export default function SearchScreen() {
           );
         })}
       </ScrollView>
+      ) : null}
 
       {showRemote ? (
         searching && !results ? (
@@ -184,37 +176,12 @@ export default function SearchScreen() {
           />
         )
       ) : (
-        <FlashList
-          data={featuredAlbums ?? []}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          ListHeaderComponent={
-            <Text style={styles.hint}>
-              Type at least 2 characters to search, or open a real album:
-            </Text>
-          }
-          renderItem={({ item }) => (
-            <ResultRow
-              result={{
-                type: 'album', id: item.id, title: item.title,
-                artist: item.artist, year: item.year ?? null,
-                thumbnailUrl: item.thumbnailUrl ?? null,
-              }}
-              onPress={() =>
-                router.push({ pathname: '/album/[id]', params: { id: item.id } })}
-            />
-          )}
-          ListEmptyComponent={
-            featuredAlbums === null ? (
-              <SkeletonRows count={6} />
-            ) : (
-              <EmptyState icon="disc-outline" title="No albums loaded"
-                description="Check the backend in Profile, then pull to retry search." />
-            )
-          }
-        />
+        <View style={styles.idle}>
+          <Ionicons name="search-outline" size={34} color={colors.textMuted} />
+          <Text style={styles.idleText}>
+            Search songs, albums, artists and playlists
+          </Text>
+        </View>
       )}
     </SafeAreaView>
   );
@@ -235,8 +202,9 @@ function ResultRow({ result, onPress }: { result: ApiSearchResult; onPress: () =
       style={({ pressed }) => [styles.resultRow, pressed && styles.pressed]}
       accessibilityRole="button" accessibilityLabel={`${result.title}, ${subtitle}`}>
       {result.thumbnailUrl ? (
-        <Image source={{ uri: result.thumbnailUrl }}
-          style={[styles.resultThumb, result.type === 'artist' && styles.resultThumbRound]} />
+        <Image source={{ uri: squareArtworkUrl(result.thumbnailUrl, 192) }}
+          style={[styles.resultThumb, result.type === 'artist' && styles.resultThumbRound]}
+          resizeMode="cover" />
       ) : (
         <ArtworkTile
           artwork={{ primary: '#163A3E', secondary: '#0A84FF', glow: '#536DFE', icon }}
@@ -270,16 +238,19 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   chipText: { ...typography.caption, fontSize: 13, color: colors.textSecondary, fontWeight: '600' },
   chipTextActive: { color: colors.accentText },
-  hint: {
-    ...typography.caption, color: colors.textMuted,
-    paddingHorizontal: spacing.lg, paddingBottom: spacing.sm,
+  idle: {
+    flex: 1, alignItems: 'center', justifyContent: 'center',
+    gap: spacing.md, paddingHorizontal: spacing.xxl, paddingBottom: 120,
+  },
+  idleText: {
+    ...typography.body, color: colors.textMuted, textAlign: 'center',
   },
   listContent: { paddingBottom: 190 },
   resultRow: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.md,
     paddingHorizontal: spacing.lg, paddingVertical: spacing.sm + 2,
   },
-  resultThumb: { width: 48, height: 48, borderRadius: 10 },
+  resultThumb: { width: 48, height: 48, aspectRatio: 1, borderRadius: 10 },
   resultThumbRound: { borderRadius: 24 },
   resultMeta: { flex: 1, gap: 2 },
   resultTitle: { ...typography.subtitle, color: colors.textPrimary },

@@ -18,7 +18,6 @@ export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const skipNext = usePlayerStore((state) => state.skipNext);
   const playerExpanded = usePlayerStore((state) => state.playerExpanded);
-  const playbackMode = usePlayerStore((state) => state.playbackMode);
   const previewArtworkUrl = usePlayerStore((state) => state.previewArtworkUrl);
 
   if (!currentTrack) return null;
@@ -35,7 +34,9 @@ export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
         accessibilityRole="button"
         accessibilityLabel={`Now playing ${currentTrack.title} by ${currentTrack.artist}. Tap to expand.`}
       >
-        {currentTrack.source === 'youtube' && playbackMode === 'youtube' && !playerExpanded ? (
+        {/* Visible official embed (full song); yields to the expanded
+            player instance while that screen is open. */}
+        {currentTrack.source === 'youtube' && !playerExpanded ? (
           <YouTubeEmbedPlayer variant="mini" />
         ) : (
           <ArtworkTile

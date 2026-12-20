@@ -1,4 +1,5 @@
 import type { Track } from '@/types/music';
+import { squareArtworkUrl } from '@/utils/artwork';
 
 export interface PreviewResult {
   previewUrl: string;
@@ -40,9 +41,7 @@ export async function findPreview(track: Track): Promise<PreviewResult | null> {
     if (hit?.previewUrl) {
       result = {
         previewUrl: hit.previewUrl,
-        artworkUrl: hit.artworkUrl100
-          ? hit.artworkUrl100.replace('100x100', '600x600')
-          : null,
+        artworkUrl: squareArtworkUrl(hit.artworkUrl100, 600) ?? null,
         matchedTitle: hit.trackName ?? title,
         matchedArtist: hit.artistName ?? artist,
       };
@@ -54,9 +53,7 @@ export async function findPreview(track: Track): Promise<PreviewResult | null> {
   return result;
 }
 
+/** Square, high-res cover URL (see utils/artwork). */
 export function highResArtwork(url?: string): string | undefined {
-  if (!url) return undefined;
-  return url
-    .replace(/=w\d+-h\d+[^/]*/, '=w544-h544-l90-rj')
-    .replace(/\/w\d+-h\d+[^/]*/, '/w544-h544-l90-rj');
+  return squareArtworkUrl(url);
 }

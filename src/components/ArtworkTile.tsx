@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image, StyleSheet, View } from 'react-native';
 import type { ArtworkPalette } from '@/types/music';
+import { squareArtworkUrl } from '@/utils/artwork';
 
 interface ArtworkTileProps {
   artwork: ArtworkPalette;
@@ -20,7 +21,7 @@ export function ArtworkTile({
   if (thumbnailUrl) {
     return (
       <Image
-        source={{ uri: thumbnailUrl }}
+        source={{ uri: squareArtworkUrl(thumbnailUrl, Math.max(192, size * 2)) }}
         style={{ width: size, height: size, borderRadius }}
         resizeMode="cover"
       />

@@ -13,6 +13,7 @@ import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
 import type { Album, Track } from '@/types/music';
+import { squareArtworkUrl } from '@/utils/artwork';
 
 export default function AlbumDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -80,7 +81,7 @@ export default function AlbumDetailScreen() {
           album ? (
             <View style={styles.hero}>
               {album.thumbnailUrl ? (
-                <Image source={{ uri: album.thumbnailUrl }} style={styles.heroArt} />
+                <Image source={{ uri: squareArtworkUrl(album.thumbnailUrl, 552) }} style={styles.heroArt} resizeMode="cover" />
               ) : (
                 <ArtworkTile
                   artwork={{ primary: '#163A3E', secondary: '#0A84FF', glow: '#536DFE', icon: 'disc' }}
@@ -168,7 +169,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xl,
     gap: spacing.lg,
   },
-  heroArt: { width: 184, height: 184, borderRadius: 22 },
+  heroArt: { width: 184, height: 184, aspectRatio: 1, borderRadius: 22 },
   heroCopy: { alignItems: 'center', gap: spacing.xs + 2 },
   title: {
     ...typography.hero,
