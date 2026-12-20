@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ArtworkTile } from '@/components/ArtworkTile';
 import { isApiConfigured, tunelyApi } from '@/services/api';
@@ -14,6 +15,7 @@ interface TrackRowProps {
   contextQueue?: Track[];
   showIndex?: boolean;
   onPress?: () => void;
+  openPlayer?: boolean;
 }
 
 export function TrackRow({
@@ -22,6 +24,7 @@ export function TrackRow({
   contextQueue,
   showIndex = false,
   onPress,
+  openPlayer = true,
 }: TrackRowProps) {
   const isCurrent = usePlayerStore((state) => state.currentTrack?.id === track.id);
   const isPlaying = usePlayerStore((state) => state.isPlaying && state.currentTrack?.id === track.id);
@@ -36,11 +39,12 @@ export function TrackRow({
       onPress();
       return;
     }
-    if (isCurrent) {
+    if (isCurrent && !openPlayer) {
       togglePlayPause();
-    } else {
-      playTrack(track, contextQueue);
+      return;
     }
+    if (!isCurrent) playTrack(track, contextQueue);
+    if (track.source === 'youtube' && openPlayer) router.push('/player');
   };
 
   return (

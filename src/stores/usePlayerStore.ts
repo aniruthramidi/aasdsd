@@ -15,6 +15,12 @@ interface PlayerState {
   playbackNonce: number;
   seekNonce: number;
   seekTargetMs: number;
+  playbackMode: 'preview' | 'youtube';
+  previewStatus: 'idle' | 'loading' | 'ready' | 'unavailable';
+  previewArtworkUrl: string | null;
+  previewDurationMs: number;
+  setPlaybackMode: (mode: 'preview' | 'youtube') => void;
+  setPreviewState: (status: PlayerState['previewStatus'], artworkUrl: string | null) => void;
   playTrack: (track: Track, contextQueue?: Track[]) => void;
   togglePlayPause: () => void;
   skipNext: () => void;
@@ -33,8 +39,8 @@ interface PlayerState {
 }
 
 const REPEAT_CYCLE: RepeatMode[] = ['off', 'all', 'one'];
-export const DEMO_NO_AUDIO =
-  'Demo track — no audio. Search YouTube Music to play a real track.';
+export const NO_AUDIO =
+  'This track has no playable source. Search YouTube Music for a real track.';
 
 function trackPatch(track: Track) {
   const playable = track.source === 'youtube';
@@ -42,7 +48,11 @@ function trackPatch(track: Track) {
     currentTrack: track,
     positionMs: 0,
     isPlaying: playable,
-    playbackError: playable ? null : DEMO_NO_AUDIO,
+    playbackError: playable ? null : NO_AUDIO,
+    playbackMode: 'preview' as const,
+    previewStatus: 'idle' as const,
+    previewArtworkUrl: null,
+    previewDurationMs: 30000,
   };
 }
 
@@ -59,6 +69,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   playbackNonce: 0,
   seekNonce: 0,
   seekTargetMs: 0,
+  playbackMode: 'preview',
+  previewStatus: 'idle',
+  previewArtworkUrl: null,
+  previewDurationMs: 30000,
 
   playTrack: (track, contextQueue) => {
     const baseQueue = contextQueue && contextQueue.length > 0 ? contextQueue : get().queue;
@@ -77,7 +91,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const { currentTrack, isPlaying } = get();
     if (!currentTrack) return;
     if (currentTrack.source !== 'youtube') {
-      set({ isPlaying: false, playbackError: DEMO_NO_AUDIO });
+      set({ isPlaying: false, playbackError: NO_AUDIO });
       return;
     }
     set({ isPlaying: !isPlaying, playbackError: null });
@@ -180,9 +194,21 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setPlaybackError: (message) =>
     set(message ? { playbackError: message, isPlaying: false } : { playbackError: null }),
   setPlayingFromEmbed: (playing) => set({ isPlaying: playing }),
+  setPlaybackMode: (mode) =>
+    set({ playbackMode: mode, positionMs: 0, playbackError: null, isPlaying: true }),
+  setPreviewState: (previewStatus, previewArtworkUrl) =>
+    set({ previewStatus, previewArtworkUrl }),
   setPositionFromEmbed: (positionMs, durationMs) => {
-    const { currentTrack } = get();
+    const { currentTrack, playbackMode } = get();
     if (!currentTrack || currentTrack.source !== 'youtube') return;
+    if (playbackMode === 'preview') {
+      set({
+        positionMs,
+        previewDurationMs:
+          durationMs && durationMs > 0 ? durationMs : get().previewDurationMs,
+      });
+      return;
+    }
     set({
       positionMs,
       currentTrack:

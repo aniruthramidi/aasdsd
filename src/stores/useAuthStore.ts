@@ -9,13 +9,6 @@ const STORAGE_KEYS = {
   profile: 'tunely.auth.profile',
 } as const;
 
-const DEMO_USER: UserProfile = {
-  id: 'demo-user',
-  displayName: 'Alex Rivera',
-  handle: '@alex.tunely',
-  planLabel: 'Demo Library',
-};
-
 const OAUTH_FALLBACK_USER: UserProfile = {
   id: 'oauth-user',
   displayName: 'Tunely Listener',
@@ -25,13 +18,12 @@ const OAUTH_FALLBACK_USER: UserProfile = {
 
 interface AuthState {
   status: AuthStatus;
-  isDemo: boolean;
   user: UserProfile | null;
   tokens: StoredTokens | null;
   authError: string | null;
 
   hydrate: () => Promise<void>;
-  signInAsDemo: () => Promise<void>;
+  continueAsGuest: () => Promise<void>;
   signInWithTokens: (tokens: StoredTokens, profile?: UserProfile) => Promise<void>;
   setAuthError: (message: string | null) => void;
   signOut: () => Promise<void>;
@@ -40,25 +32,12 @@ interface AuthState {
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   status: 'hydrating',
-  isDemo: false,
   user: null,
   tokens: null,
   authError: null,
 
   hydrate: async () => {
     try {
-      const mode = await getSecureItem(STORAGE_KEYS.mode);
-      if (mode === 'demo') {
-        set({
-          status: 'authenticated',
-          isDemo: true,
-          user: DEMO_USER,
-          tokens: null,
-          authError: null,
-        });
-        return;
-      }
-
       const rawTokens = await getSecureItem(STORAGE_KEYS.tokens);
       if (rawTokens) {
         const tokens = JSON.parse(rawTokens) as StoredTokens;
@@ -69,7 +48,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
         set({
           status: 'authenticated',
-          isDemo: false,
           user,
           tokens,
           authError: null,
@@ -82,25 +60,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     set({
       status: 'unauthenticated',
-      isDemo: false,
       user: null,
       tokens: null,
       authError: null,
     });
   },
 
-  signInAsDemo: async () => {
-    await setSecureItem(STORAGE_KEYS.mode, 'demo');
-    await deleteSecureItem(STORAGE_KEYS.tokens);
-    await deleteSecureItem(STORAGE_KEYS.profile);
-
-    set({
-      status: 'authenticated',
-      isDemo: true,
-      user: DEMO_USER,
-      tokens: null,
-      authError: null,
-    });
+  continueAsGuest: async () => {
+    await setSecureItem(STORAGE_KEYS.mode, 'guest');
+    set({ status: 'authenticated', user: null, tokens: null, authError: null });
   },
 
   signInWithTokens: async (tokens, profile = OAUTH_FALLBACK_USER) => {
@@ -110,7 +78,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     set({
       status: 'authenticated',
-      isDemo: false,
       user: profile,
       tokens,
       authError: null,
@@ -130,7 +97,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     set({
       status: 'unauthenticated',
-      isDemo: false,
       user: null,
       tokens: null,
       authError: null,

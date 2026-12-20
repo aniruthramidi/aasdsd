@@ -10,7 +10,7 @@ import { colors, radii, spacing, typography } from '@/theme/tokens';
 
 export default function LoginScreen() {
   const oauthConfig = useMemo(() => getOAuthConfig(), []);
-  const signInAsDemo = useAuthStore((state) => state.signInAsDemo);
+  const continueAsGuest = useAuthStore((state) => state.continueAsGuest);
   const signInWithTokens = useAuthStore((state) => state.signInWithTokens);
   const authError = useAuthStore((state) => state.authError);
   const setAuthError = useAuthStore((state) => state.setAuthError);
@@ -69,7 +69,7 @@ export default function LoginScreen() {
   const handleOAuthPress = async () => {
     if (!oauthConfig.isConfigured) {
       setAuthError(
-        'Set EXPO_PUBLIC_OAUTH_CLIENT_ID in .env to enable live OAuth PKCE sign-in, or continue with Demo Library below.',
+        'OAuth is not configured. Tap Start Listening — search and playback work via the Tunely backend.',
       );
       return;
     }
@@ -108,13 +108,13 @@ export default function LoginScreen() {
           ) : null}
 
           <Pressable
-            onPress={() => void signInAsDemo()}
+            onPress={() => void continueAsGuest()}
             style={({ pressed }) => [styles.primaryButton, pressed && styles.buttonPressed]}
             accessibilityRole="button"
-            accessibilityLabel="Continue with Demo Library"
+            accessibilityLabel="Start listening"
           >
             <Ionicons name="play" size={18} color={colors.accentText} />
-            <Text style={styles.primaryButtonText}>Continue with Demo Library</Text>
+            <Text style={styles.primaryButtonText}>Start Listening</Text>
           </Pressable>
 
           <Pressable

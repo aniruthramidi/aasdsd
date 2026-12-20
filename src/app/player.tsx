@@ -2,13 +2,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
+  Image,
   LayoutChangeEvent,
   Linking,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import Animated, {
@@ -20,7 +20,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArtworkTile } from '@/components/ArtworkTile';
 import { EmptyState } from '@/components/EmptyState';
 import { TrackRow } from '@/components/TrackRow';
+import { YouTubeEmbedPlayer } from '@/components/YouTubeEmbedPlayer';
 import { isApiConfigured, tunelyApi } from '@/services/api';
+import { highResArtwork } from '@/services/preview';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
@@ -39,6 +41,11 @@ export default function PlayerModal() {
   const skipPrevious = usePlayerStore((state) => state.skipPrevious);
   const seekTo = usePlayerStore((state) => state.seekTo);
   const playbackError = usePlayerStore((state) => state.playbackError);
+  const playbackMode = usePlayerStore((state) => state.playbackMode);
+  const setPlaybackMode = usePlayerStore((state) => state.setPlaybackMode);
+  const previewStatus = usePlayerStore((state) => state.previewStatus);
+  const previewArtworkUrl = usePlayerStore((state) => state.previewArtworkUrl);
+  const previewDurationMs = usePlayerStore((state) => state.previewDurationMs);
   const setPlayerExpanded = usePlayerStore((state) => state.setPlayerExpanded);
   const toggleShuffle = usePlayerStore((state) => state.toggleShuffle);
   const cycleRepeat = usePlayerStore((state) => state.cycleRepeat);
@@ -49,7 +56,6 @@ export default function PlayerModal() {
   const toggleLike = useLibraryStore((state) => state.toggleLike);
 
   const [barWidth, setBarWidth] = useState(0);
-  const { width: windowWidth } = useWindowDimensions();
 
   // Expand the global YouTube embed into this screen while focused;
   // it shrinks back to the visible mini-player video on close.
@@ -89,10 +95,16 @@ export default function PlayerModal() {
     );
   }
 
+  const displayDurationMs =
+    playbackMode === 'preview' && currentTrack.source === 'youtube'
+      ? previewDurationMs
+      : currentTrack.durationMs;
   const progress =
-    currentTrack.durationMs > 0
-      ? Math.min(1, Math.max(0, positionMs / currentTrack.durationMs))
+    displayDurationMs > 0
+      ? Math.min(1, Math.max(0, positionMs / displayDurationMs))
       : 0;
+  const squareArtwork =
+    previewArtworkUrl ?? highResArtwork(currentTrack.thumbnailUrl);
 
   const handleBarLayout = (event: LayoutChangeEvent) => {
     setBarWidth(event.nativeEvent.layout.width);
@@ -101,7 +113,7 @@ export default function PlayerModal() {
   const handleSeekPress = (locationX: number) => {
     if (barWidth <= 0) return;
     const ratio = Math.min(1, Math.max(0, locationX / barWidth));
-    seekTo(ratio * currentTrack.durationMs);
+    seekTo(ratio * displayDurationMs);
   };
 
   return (
@@ -136,24 +148,22 @@ export default function PlayerModal() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {currentTrack.source === 'youtube' ? (
-          // The global official YouTube embed overlays this 16:9 slot.
-          <View
-            style={[
-              styles.embedSlot,
-              { height: ((windowWidth - spacing.lg * 2) * 9) / 16 },
-            ]}
-          />
-        ) : (
-          <Animated.View style={[styles.artworkWrap, artworkAnimStyle]}>
+        <Animated.View style={[styles.artworkWrap, artworkAnimStyle]}>
+          {squareArtwork ? (
+            <Image
+              source={{ uri: squareArtwork }}
+              style={styles.squareArtwork}
+              resizeMode="cover"
+            />
+          ) : (
             <ArtworkTile
               artwork={currentTrack.artwork}
-              size={280}
-              borderRadius={28}
+              size={320}
+              borderRadius={12}
               thumbnailUrl={currentTrack.thumbnailUrl}
             />
-          </Animated.View>
-        )}
+          )}
+        </Animated.View>
 
         <View style={styles.trackMetaRow}>
           <View style={styles.trackCopy}>
@@ -206,7 +216,7 @@ export default function PlayerModal() {
           <View style={styles.timeRow}>
             <Text style={styles.timeText}>{formatDuration(positionMs)}</Text>
             <Text style={styles.timeText}>
-              {formatDuration(currentTrack.durationMs)}
+              {formatDuration(displayDurationMs)}
             </Text>
           </View>
         </View>
@@ -275,6 +285,35 @@ export default function PlayerModal() {
           </Pressable>
         </View>
 
+        {currentTrack.source === 'youtube' ? (
+          <View style={styles.modeToggle}>
+            <Pressable
+              onPress={() => setPlaybackMode('preview')}
+              style={[styles.modeBtn, playbackMode === 'preview' && styles.modeBtnActive]}
+              accessibilityRole="button"
+              accessibilityLabel="Play 30 second preview"
+            >
+              <Text style={[styles.modeText, playbackMode === 'preview' && styles.modeTextActive]}>
+                {previewStatus === 'loading' ? 'Loading preview…' : '30s Preview'}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setPlaybackMode('youtube')}
+              style={[styles.modeBtn, playbackMode === 'youtube' && styles.modeBtnActive]}
+              accessibilityRole="button"
+              accessibilityLabel="Play full song video"
+            >
+              <Text style={[styles.modeText, playbackMode === 'youtube' && styles.modeTextActive]}>
+                Full song (video)
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {currentTrack.source === 'youtube' && playbackMode === 'youtube' ? (
+          <YouTubeEmbedPlayer variant="expanded" />
+        ) : null}
+
         {playbackError ? (
           <View style={styles.errorNotice}>
             <Ionicons name="alert-circle-outline" size={18} color={colors.warning} />
@@ -298,9 +337,22 @@ export default function PlayerModal() {
           <View style={styles.queueNotice}>
             <Ionicons name="logo-youtube" size={16} color={colors.danger} />
             <Text style={styles.queueNoticeText}>
-              Playing via the official YouTube embed. Background playback
-              isn’t available.
+              {playbackMode === 'preview'
+                ? '30-second preview via Apple Music. Tap Full song for the complete track.'
+                : 'Full song via the official YouTube player above.'}
             </Text>
+            <Pressable
+              onPress={() =>
+                void Linking.openURL(
+                  `https://www.youtube.com/watch?v=${currentTrack.id}`,
+                )
+              }
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Open in YouTube"
+            >
+              <Text style={styles.errorAction}>Open in YouTube</Text>
+            </Pressable>
           </View>
         ) : null}
 
@@ -314,6 +366,7 @@ export default function PlayerModal() {
                 index={index}
                 contextQueue={queue}
                 showIndex
+                openPlayer={false}
               />
             ))}
           </View>
@@ -373,13 +426,30 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingBottom: spacing.xxxl,
   },
-  embedSlot: {
-    marginHorizontal: spacing.lg,
-    marginTop: spacing.md,
-    marginBottom: spacing.xl,
-    borderRadius: 16,
+  squareArtwork: {
+    width: 320,
+    height: 320,
+    borderRadius: 12,
     backgroundColor: '#000',
   },
+  modeToggle: {
+    flexDirection: 'row',
+    marginHorizontal: spacing.xl,
+    marginTop: spacing.xl,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 999,
+    padding: 4,
+    gap: 4,
+  },
+  modeBtn: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: spacing.sm,
+    borderRadius: 999,
+  },
+  modeBtnActive: { backgroundColor: colors.accent },
+  modeText: { ...typography.caption, color: colors.textSecondary, fontWeight: '700' },
+  modeTextActive: { color: colors.accentText },
   errorNotice: {
     flexDirection: 'row',
     alignItems: 'center',

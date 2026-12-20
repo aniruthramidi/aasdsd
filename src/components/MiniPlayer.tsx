@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { ArtworkTile } from '@/components/ArtworkTile';
+import { YouTubeEmbedPlayer } from '@/components/YouTubeEmbedPlayer';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
 
@@ -17,6 +18,9 @@ export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const skipNext = usePlayerStore((state) => state.skipNext);
   const skipPrevious = usePlayerStore((state) => state.skipPrevious);
+  const playerExpanded = usePlayerStore((state) => state.playerExpanded);
+  const playbackMode = usePlayerStore((state) => state.playbackMode);
+  const previewArtworkUrl = usePlayerStore((state) => state.previewArtworkUrl);
 
   if (!currentTrack) return null;
 
@@ -37,16 +41,17 @@ export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
         accessibilityRole="button"
         accessibilityLabel={`Now playing ${currentTrack.title} by ${currentTrack.artist}. Tap to expand.`}
       >
-        {currentTrack.source === 'youtube' ? (
-          // The global YouTube embed renders as a visible mini video here.
-          <View style={styles.videoSlot} />
+        {currentTrack.source === 'youtube' &&
+        playbackMode === 'youtube' &&
+        !playerExpanded ? (
+          <YouTubeEmbedPlayer variant="mini" />
         ) : (
           <ArtworkTile
             artwork={currentTrack.artwork}
-            size={42}
+            size={48}
             borderRadius={9}
             showRing={false}
-            thumbnailUrl={currentTrack.thumbnailUrl}
+            thumbnailUrl={previewArtworkUrl ?? currentTrack.thumbnailUrl}
           />
         )}
 
@@ -131,7 +136,7 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.92,
   },
-  videoSlot: { width: 72, height: 40, borderRadius: 8, backgroundColor: '#000' },
+  videoSlot: { width: 96, height: 54, borderRadius: 8, backgroundColor: '#000' },
   meta: {
     flex: 1,
     gap: 1,

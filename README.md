@@ -19,4 +19,4 @@ npm install --legacy-peer-deps
 npx expo start        # scan QR with Expo Go
 ```
 
-The app runs in demo mode with no backend configured.
+The app uses the hosted Tunely backend by default; all music comes from the real backend.

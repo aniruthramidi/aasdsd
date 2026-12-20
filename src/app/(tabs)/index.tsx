@@ -121,7 +121,7 @@ export default function HomeScreen() {
             >
               <View style={[styles.statusDot, { backgroundColor: backendUrl ? colors.accent : colors.warning }]} />
               <Text numberOfLines={1} style={styles.statusText}>
-                {backendUrl ? `YouTube Music live · ${backendUrl.replace(/^https?:\/\//, '')}` : 'Demo mode — tap to connect your backend'}
+                {backendUrl ? `YouTube Music live · ${backendUrl.replace(/^https?:\/\//, '')}` : 'Backend offline — check Profile'}
               </Text>
               <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
             </Pressable>
@@ -208,7 +208,7 @@ export default function HomeScreen() {
                 {recentTracks.length > 0 ? 'Recently Played' : 'Trending Tracks'}
               </Text>
               <Pressable
-                onPress={() => { const first = shownTracks[0]; if (first) playTrack(first, shownTracks); }}
+                onPress={() => { const first = shownTracks[0]; if (first) { playTrack(first, shownTracks); router.push('/player'); } }}
                 hitSlop={8}
               >
                 <Text style={styles.sectionAction}>Play all</Text>

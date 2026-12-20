@@ -1,7 +1,7 @@
 /**
  * Tunely backend client (FastAPI + ytmusicapi, see /backend).
  * Backend URL comes from in-app Settings (persisted), defaulting to
- * EXPO_PUBLIC_API_URL. Unset = demo catalog fallback.
+ * EXPO_PUBLIC_API_URL, defaulting to the hosted Tunely backend.
  * Google/YouTube tokens never reach the app: linking happens server-side
  * via the device flow; the app only holds the backend session cookie.
  */

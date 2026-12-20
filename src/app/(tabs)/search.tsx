@@ -11,7 +11,6 @@ import { EmptyState } from '@/components/EmptyState';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { SkeletonRows } from '@/components/Skeleton';
 import { TrackRow } from '@/components/TrackRow';
-import { DEMO_TRACKS, GENRES } from '@/data/catalog';
 import {
   apiPlaylistToPlaylist, apiSongToTrack, tunelyApi,
   type ApiSearchResult, type SearchFilter,
@@ -39,7 +38,6 @@ export default function SearchScreen() {
 
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState<Chip>('all');
-  const [genre, setGenre] = useState('All');
   const [resultSet, setResultSet] = useState<{ key: string; results: ApiSearchResult[] } | null>(null);
   const [searching, setSearching] = useState(false);
   const [errorSet, setErrorSet] = useState<{ key: string; message: string } | null>(null);
@@ -89,21 +87,12 @@ export default function SearchScreen() {
     [results],
   );
 
-  const demoTracks = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    return DEMO_TRACKS.filter((track) => {
-      if (genre !== 'All' && track.genre !== genre) return false;
-      if (!normalized) return true;
-      return [track.title, track.artist, track.album, track.genre]
-        .some((f) => f.toLowerCase().includes(normalized));
-    });
-  }, [query, genre]);
-
   const openResult = useCallback(async (result: ApiSearchResult) => {
     if (result.type === 'song') {
       const track = apiSongToTrack(result);
       cacheRemoteTracks([track, ...songQueue]);
       playTrack(track, songQueue.length ? songQueue : [track]);
+      router.push('/player');
     } else if (result.type === 'playlist') {
       cacheRemotePlaylists([apiPlaylistToPlaylist(result)]);
       router.push({ pathname: '/playlist/[id]', params: { id: result.id } });
@@ -112,18 +101,18 @@ export default function SearchScreen() {
     } else if (result.type === 'artist') {
       try {
         const tracks = await tunelyApi.artistTopSongs(result.id);
-        if (tracks[0]) { cacheRemoteTracks(tracks); playTrack(tracks[0], tracks); }
+        if (tracks[0]) { cacheRemoteTracks(tracks); playTrack(tracks[0], tracks); router.push('/player'); }
       } catch { /* keep browsing */ }
     }
   }, [cacheRemotePlaylists, cacheRemoteTracks, playTrack, songQueue]);
 
-  const showRemote = Boolean(backendUrl && query.trim().length >= 2);
+  const showRemote = query.trim().length >= 2;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScreenHeader
         title="Search"
-        subtitle={backendUrl ? 'Live YouTube Music search' : 'Demo catalog — connect a backend in Profile'}
+        subtitle="Live YouTube Music search"
       />
 
       <View style={styles.searchBoxWrapper}>
@@ -150,12 +139,12 @@ export default function SearchScreen() {
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.chipBar} style={styles.chipBarWrap}>
-        {(backendUrl ? CHIPS : GENRES.map((g) => ({ key: g as Chip, label: g }))).map((item) => {
-          const active = backendUrl ? chip === item.key : genre === item.label;
+        {CHIPS.map((item) => {
+          const active = chip === item.key;
           return (
             <Pressable
               key={item.label}
-              onPress={() => (backendUrl ? setChip(item.key) : setGenre(item.label))}
+              onPress={() => setChip(item.key)}
               style={[styles.chip, active && styles.chipActive]}
               android_ripple={{ color: colors.surfacePressed }}
             >
@@ -194,7 +183,7 @@ export default function SearchScreen() {
             }
           />
         )
-      ) : backendUrl ? (
+      ) : (
         <FlashList
           data={featuredAlbums ?? []}
           keyExtractor={(item) => item.id}
@@ -224,22 +213,6 @@ export default function SearchScreen() {
               <EmptyState icon="disc-outline" title="No albums loaded"
                 description="Check the backend in Profile, then pull to retry search." />
             )
-          }
-        />
-      ) : (
-        <FlashList
-          data={demoTracks}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          ListHeaderComponent={null}
-          renderItem={({ item }) => <TrackRow track={item} contextQueue={demoTracks} />}
-          ListEmptyComponent={
-            <EmptyState icon="search-outline" title="No matching tracks"
-              description="Try a different keyword or clear the genre filter."
-              actionLabel="Reset filters"
-              onAction={() => { setQuery(''); setGenre('All'); }} />
           }
         />
       )}

@@ -1,0 +1,106 @@
+import { useEffect, useRef } from 'react';
+import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { findPreview } from '@/services/preview';
+import { usePlayerStore } from '@/stores/usePlayerStore';
+
+/**
+ * Headless legal 30s-preview audio (iTunes previewUrl via expo-audio).
+ * Mounted once at root. In 'youtube' mode it stays paused and the
+ * visible official embed (player screen / mini) does playback.
+ */
+export function PreviewAudioPlayer() {
+  const player = useAudioPlayer(null);
+  const status = useAudioPlayerStatus(player);
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const playbackMode = usePlayerStore((s) => s.playbackMode);
+  const playbackNonce = usePlayerStore((s) => s.playbackNonce);
+  const seekNonce = usePlayerStore((s) => s.seekNonce);
+  const seekTargetMs = usePlayerStore((s) => s.seekTargetMs);
+  const loadedForRef = useRef<string>('');
+
+  useEffect(() => {
+    void setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: true,
+      interruptionMode: 'doNotMix',
+    }).catch(() => {});
+    // eslint-disable-next-line react-hooks/immutability
+    player.volume = 1;
+  }, [player]);
+
+  // Load preview for each new track in preview mode.
+  useEffect(() => {
+    if (!currentTrack || currentTrack.source !== 'youtube') return;
+    if (playbackMode !== 'preview') {
+      player.pause();
+      return;
+    }
+    const key = `${currentTrack.id}-${playbackNonce}`;
+    if (loadedForRef.current === key) return;
+    loadedForRef.current = key;
+    const store = usePlayerStore.getState();
+    store.setPreviewState('loading', null);
+    let cancelled = false;
+    void findPreview(currentTrack).then((preview) => {
+      if (cancelled) return;
+      const s = usePlayerStore.getState();
+      if (s.currentTrack?.id !== currentTrack.id) return;
+      if (!preview) {
+        // No legal preview: fall back to the visible YouTube embed.
+        s.setPreviewState('unavailable', null);
+        s.setPlaybackMode('youtube');
+        s.setPlaybackError('No 30s preview for this track — playing the full YouTube video below.');
+        return;
+      }
+      s.setPreviewState('ready', preview.artworkUrl);
+      player.replace({ uri: preview.previewUrl });
+      player.volume = 1;
+      if (usePlayerStore.getState().isPlaying) player.play();
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTrack?.id, playbackNonce, playbackMode]);
+
+  // Play/pause sync.
+  useEffect(() => {
+    if (playbackMode !== 'preview' || !currentTrack) return;
+    if (isPlaying) {
+      // eslint-disable-next-line react-hooks/immutability
+      player.volume = 1;
+      player.play();
+    } else {
+      player.pause();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPlaying, playbackMode, status.isLoaded]);
+
+  // Seek sync (preview timeline).
+  useEffect(() => {
+    if (seekNonce === 0 || playbackMode !== 'preview') return;
+    void player.seekTo(seekTargetMs / 1000).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seekNonce]);
+
+  // Position + finish.
+  useEffect(() => {
+    if (playbackMode !== 'preview') return;
+    if (status.didJustFinish) {
+      usePlayerStore.getState().handleEmbedEnded();
+      return;
+    }
+    if (status.isLoaded) {
+      usePlayerStore
+        .getState()
+        .setPositionFromEmbed(
+          Math.round(status.currentTime * 1000),
+          status.duration > 0 ? Math.round(status.duration * 1000) : undefined,
+        );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status.currentTime, status.didJustFinish, status.isLoaded, playbackMode]);
+
+  return null;
+}

@@ -8,7 +8,6 @@ import { ArtworkTile } from '@/components/ArtworkTile';
 import { EmptyState } from '@/components/EmptyState';
 import { SkeletonRows } from '@/components/Skeleton';
 import { TrackRow } from '@/components/TrackRow';
-import { TRACK_BY_ID } from '@/data/catalog';
 import { tunelyApi } from '@/services/api';
 import { useBackendUrl } from '@/stores/useSettingsStore';
 import { useLibraryStore } from '@/stores/useLibraryStore';
@@ -25,6 +24,7 @@ export default function PlaylistDetailScreen() {
   const shuffle = usePlayerStore((state) => state.shuffle);
 
   const remotePlaylists = useLibraryStore((state) => state.remotePlaylists);
+  const remoteTracksById = useLibraryStore((state) => state.remoteTracksById);
   const cacheRemotePlaylists = useLibraryStore((state) => state.cacheRemotePlaylists);
   const cacheRemoteTracks = useLibraryStore((state) => state.cacheRemoteTracks);
   const backendUrl = useBackendUrl();
@@ -61,9 +61,9 @@ export default function PlaylistDetailScreen() {
     if (remote) return remote.tracks;
     if (!playlist) return [];
     return playlist.trackIds
-      .map((trackId) => TRACK_BY_ID[trackId])
+      .map((trackId) => remoteTracksById[trackId])
       .filter((track): track is Track => Boolean(track));
-  }, [playlist, remote]);
+  }, [playlist, remote, remoteTracksById]);
 
   if (!playlist && !loading) {
     return (
@@ -98,6 +98,7 @@ export default function PlaylistDetailScreen() {
   const handlePlayAll = () => {
     if (tracks.length === 0) return;
     playTrack(tracks[0], tracks);
+    router.push('/player');
   };
 
   const handleShufflePlay = () => {
@@ -105,6 +106,7 @@ export default function PlaylistDetailScreen() {
     if (!shuffle) toggleShuffle();
     const randomIndex = Math.floor(Math.random() * tracks.length);
     playTrack(tracks[randomIndex], tracks);
+    router.push('/player');
   };
 
   return (

@@ -1,9 +1,4 @@
 import { create } from 'zustand';
-import {
-  DEMO_PLAYLISTS,
-  INITIAL_LIKED_TRACK_IDS,
-  INITIAL_RECENT_TRACK_IDS,
-} from '@/data/catalog';
 import type { ArtworkPalette, Playlist, Track } from '@/types/music';
 
 const CUSTOM_ARTWORKS: ArtworkPalette[] = [
@@ -33,9 +28,9 @@ interface LibraryState {
 }
 
 export const useLibraryStore = create<LibraryState>((set, get) => ({
-  likedTrackIds: INITIAL_LIKED_TRACK_IDS,
-  playlists: DEMO_PLAYLISTS,
-  recentTrackIds: INITIAL_RECENT_TRACK_IDS,
+  likedTrackIds: [],
+  playlists: [],
+  recentTrackIds: [],
   remotePlaylists: [],
   remoteTracksById: {},
 
@@ -129,9 +124,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   resetLibrary: () => {
     set({
-      likedTrackIds: INITIAL_LIKED_TRACK_IDS,
-      playlists: DEMO_PLAYLISTS,
-      recentTrackIds: INITIAL_RECENT_TRACK_IDS,
+      likedTrackIds: [],
+      playlists: [],
+      recentTrackIds: [],
     });
   },
 }));

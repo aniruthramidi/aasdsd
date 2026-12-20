@@ -21,7 +21,7 @@ export interface Track {
   bpm: number;
   artwork: ArtworkPalette;
   thumbnailUrl?: string;
-  source?: 'demo' | 'youtube';
+  source?: 'youtube';
 }
 
 export interface Album {
@@ -44,7 +44,7 @@ export interface Playlist {
   isSystem?: boolean;
   updatedLabel: string;
   thumbnailUrl?: string;
-  source?: 'demo' | 'youtube';
+  source?: 'youtube';
   trackCount?: number;
 }
 

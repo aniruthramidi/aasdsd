@@ -1,7 +1,7 @@
 # Testing Tunely on Android
 
 Tunely is an Expo (SDK 58) / React Native app with a FastAPI + ytmusicapi
-backend in `backend/`. The app works in **demo mode** with no backend.
+backend in `backend/`. The app uses the hosted backend by default.
 Connect a backend in **Profile → Backend** to get live YouTube Music
 search, charts, your playlists/liked songs, and account linking.
 
@@ -22,7 +22,7 @@ npm install --legacy-peer-deps   # plain npm install hits a known peer conflict
    ```
 3. Scan the QR code with Expo Go. Phone and computer must be on the
    **same Wi-Fi**. If the QR won't connect, try `npx expo start --tunnel`.
-4. Tap **Continue with Demo Library** to look around immediately.
+4. Tap **Start Listening**.
 
 ### Connect the backend from the app
 

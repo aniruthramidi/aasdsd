@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { YouTubeEmbedPlayer } from '@/components/YouTubeEmbedPlayer';
+import { PreviewAudioPlayer } from '@/components/PreviewAudioPlayer';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useSettingsStore } from '@/stores/useSettingsStore';
 import { colors } from '@/theme/tokens';
@@ -87,7 +87,7 @@ function RootNavigator() {
           }}
         />
       </Stack>
-      <YouTubeEmbedPlayer />
+      <PreviewAudioPlayer />
     </>
   );
 }

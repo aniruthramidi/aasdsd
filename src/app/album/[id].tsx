@@ -97,7 +97,7 @@ export default function AlbumDetailScreen() {
               </View>
               {tracks.length > 0 ? (
                 <Pressable
-                  onPress={() => playTrack(tracks[0], tracks)}
+                  onPress={() => { playTrack(tracks[0], tracks); router.push('/player'); }}
                   style={({ pressed }) => [styles.playAll, pressed && styles.pressed]}
                   accessibilityRole="button"
                   accessibilityLabel="Play album"

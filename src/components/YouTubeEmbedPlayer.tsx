@@ -1,19 +1,31 @@
-import { useEffect, useRef, type ComponentType } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
+import {
+  ActivityIndicator,
+  Linking,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { usePlayerStore } from '@/stores/usePlayerStore';
-import { colors, spacing } from '@/theme/tokens';
+import { colors, spacing, typography } from '@/theme/tokens';
 
 /**
- * Official YouTube IFrame embed player, mounted once at the root so
- * playback survives navigation. It is always VISIBLE: expanded (16:9)
- * on the player screen, and as a small visible video in the mini-player
- * area elsewhere. No stream extraction — playback is YouTube's own embed.
+ * Official YouTube IFrame embed, rendered INLINE wherever mounted:
+ * large (16:9) inside the player screen, small inside the mini-player.
+ * It must NOT be a root-layout absolute overlay: the player route is a
+ * native modal on iOS, so anything mounted next to the root Stack sits
+ * UNDER the modal and is invisible (the "no video box" bug). Only one
+ * instance mounts at a time (MiniPlayer yields while player is expanded)
+ * and playback resumes from the stored position on remount.
+ * No stream extraction — playback is YouTube's own embed.
  */
 
-function embedHtml(videoId: string): string {
+function embedHtml(videoId: string, startSeconds: number): string {
   const safeId = videoId.replace(/[^A-Za-z0-9_-]/g, '');
+  const start = Math.max(0, Math.floor(startSeconds));
   return `<!DOCTYPE html><html><head>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <style>html,body{margin:0;padding:0;background:#000;height:100%;overflow:hidden}
@@ -23,13 +35,17 @@ function embedHtml(videoId: string): string {
 <script>
 var player=null, timer=null;
 function post(obj){ if(window.ReactNativeWebView){ window.ReactNativeWebView.postMessage(JSON.stringify(obj)); } }
+function unmutePlay(p){ try{ p.unMute(); p.setVolume(100); }catch(e){} p.playVideo(); }
 function onYouTubeIframeAPIReady(){
   player=new YT.Player('player',{
     videoId:${JSON.stringify(safeId)},
-    playerVars:{autoplay:1,playsinline:1,rel:0,controls:1,fs:1,iv_load_policy:3},
+    playerVars:{autoplay:1,playsinline:1,rel:0,controls:1,fs:1,iv_load_policy:3,start:${start}},
     events:{
-      onReady:function(e){ post({type:'ready'}); e.target.playVideo(); startTimer(); },
-      onStateChange:function(e){ post({type:'state',state:e.data}); },
+      onReady:function(e){ post({type:'ready'}); unmutePlay(e.target); startTimer(); },
+      onStateChange:function(e){
+        post({type:'state',state:e.data});
+        if(e.data===1){ try{ e.target.unMute(); e.target.setVolume(100); }catch(err){} }
+      },
       onError:function(e){ post({type:'error',code:e.data}); }
     }
   });
@@ -44,7 +60,7 @@ function startTimer(){
 }
 window.__tunelyCmd=function(cmd,arg){
   if(!player) return;
-  if(cmd==='play') player.playVideo();
+  if(cmd==='play') unmutePlay(player);
   else if(cmd==='pause') player.pauseVideo();
   else if(cmd==='seek') player.seekTo(arg,true);
 };
@@ -52,9 +68,7 @@ window.__tunelyCmd=function(cmd,arg){
 }
 
 // react-native-webview's bundled types clash with RN 0.88's JSX types.
-const EmbedWebView = WebView as unknown as ComponentType<
-  Record<string, unknown>
->;
+const EmbedWebView = WebView as unknown as ComponentType<Record<string, unknown>>;
 
 const ERROR_MESSAGES: Record<number, string> = {
   2: 'Invalid video. Try another track.',
@@ -64,13 +78,13 @@ const ERROR_MESSAGES: Record<number, string> = {
   150: 'The owner disabled embedding for this video. Open it in YouTube instead.',
 };
 
-export function YouTubeEmbedPlayer() {
+export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }) {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
-  const expanded = usePlayerStore((s) => s.playerExpanded);
   const playbackNonce = usePlayerStore((s) => s.playbackNonce);
   const seekNonce = usePlayerStore((s) => s.seekNonce);
   const seekTargetMs = usePlayerStore((s) => s.seekTargetMs);
+  const playbackError = usePlayerStore((s) => s.playbackError);
   const setPlayingFromEmbed = usePlayerStore((s) => s.setPlayingFromEmbed);
   const setPositionFromEmbed = usePlayerStore((s) => s.setPositionFromEmbed);
   const setPlaybackError = usePlayerStore((s) => s.setPlaybackError);
@@ -78,11 +92,22 @@ export function YouTubeEmbedPlayer() {
 
   const webRef = useRef<{ injectJavaScript: (js: string) => void } | null>(null);
   const readyRef = useRef(false);
-  const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const [statusState, setStatusState] = useState<{
+    key: string;
+    status: 'loading' | 'ready' | 'error';
+  }>({ key: '', status: 'loading' });
 
-  const videoId =
-    currentTrack?.source === 'youtube' ? currentTrack.id : null;
+  const videoId = currentTrack?.source === 'youtube' ? currentTrack.id : null;
+  const mountKey = `${videoId}-${playbackNonce}-${variant}`;
+
+  // Resume position captured once per mount/track.
+  const startSeconds = useMemo(
+    () => (mountKey ? usePlayerStore.getState().positionMs / 1000 : 0),
+    [mountKey],
+  );
+  const status = statusState.key === mountKey ? statusState.status : 'loading';
+  const setStatus = (next: 'loading' | 'ready' | 'error') =>
+    setStatusState({ key: mountKey, status: next });
 
   const inject = (cmd: string, arg = 0) => {
     webRef.current?.injectJavaScript(
@@ -90,7 +115,6 @@ export function YouTubeEmbedPlayer() {
     );
   };
 
-  // Play/pause from app controls (player screen + mini-player).
   useEffect(() => {
     if (!videoId || !readyRef.current) return;
     inject(isPlaying ? 'play' : 'pause');
@@ -103,24 +127,6 @@ export function YouTubeEmbedPlayer() {
 
   if (!videoId) return null;
 
-  const expandedWidth = width - spacing.lg * 2;
-  const frame = expanded
-    ? {
-        top: insets.top + 64,
-        left: spacing.lg,
-        width: expandedWidth,
-        height: (expandedWidth * 9) / 16,
-        borderRadius: 16,
-      }
-    : {
-        // Visible mini video sitting inside the mini-player bar area.
-        bottom: 62 + insets.bottom + spacing.sm + 9,
-        left: spacing.md + spacing.sm + 2,
-        width: 72,
-        height: 40,
-        borderRadius: 8,
-      };
-
   const onMessage = (event: WebViewMessageEvent) => {
     try {
       const msg = JSON.parse(event.nativeEvent.data) as {
@@ -132,10 +138,13 @@ export function YouTubeEmbedPlayer() {
       };
       if (msg.type === 'ready') {
         readyRef.current = true;
+        setStatus('ready');
         if (usePlayerStore.getState().isPlaying) inject('play');
       } else if (msg.type === 'state') {
-        if (msg.state === 1) setPlayingFromEmbed(true);
-        else if (msg.state === 2) setPlayingFromEmbed(false);
+        if (msg.state === 1) {
+          setStatus('ready');
+          setPlayingFromEmbed(true);
+        } else if (msg.state === 2) setPlayingFromEmbed(false);
         else if (msg.state === 0) handleEmbedEnded();
       } else if (msg.type === 'time') {
         setPositionFromEmbed(
@@ -143,6 +152,7 @@ export function YouTubeEmbedPlayer() {
           Math.round((msg.duration ?? 0) * 1000),
         );
       } else if (msg.type === 'error') {
+        setStatus('error');
         setPlaybackError(
           ERROR_MESSAGES[msg.code ?? -1] ??
             'YouTube could not play this track in the embed.',
@@ -153,13 +163,15 @@ export function YouTubeEmbedPlayer() {
     }
   };
 
+  const expanded = variant === 'expanded';
+
   return (
-    <View style={[styles.frame, frame]} pointerEvents="auto">
+    <View style={expanded ? styles.expandedFrame : styles.miniFrame}>
       <EmbedWebView
-        key={`${videoId}-${playbackNonce}`}
+        key={mountKey}
         ref={webRef}
         source={{
-          html: embedHtml(videoId),
+          html: embedHtml(videoId, startSeconds),
           baseUrl: 'https://tunely-henna.vercel.app',
         }}
         style={styles.webview}
@@ -173,23 +185,100 @@ export function YouTubeEmbedPlayer() {
         onLoadStart={() => {
           readyRef.current = false;
         }}
-        onError={() =>
-          setPlaybackError('Could not load the YouTube player. Check your connection.')
-        }
+        onError={() => {
+          setStatus('error');
+          setPlaybackError('Could not load the YouTube player. Check your connection.');
+        }}
       />
+      {status !== 'ready' ? (
+        <View style={styles.placeholder} pointerEvents="box-none">
+          {status === 'loading' ? (
+            <>
+              <ActivityIndicator
+                color={colors.accent}
+                size={expanded ? 'large' : 'small'}
+              />
+              {expanded ? (
+                <Text style={styles.placeholderText}>Loading YouTube player…</Text>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <Ionicons
+                name="alert-circle-outline"
+                size={expanded ? 28 : 16}
+                color={colors.warning}
+              />
+              {expanded ? (
+                <>
+                  <Text style={styles.placeholderText}>
+                    {playbackError ?? 'YouTube could not play this track here.'}
+                  </Text>
+                  <Pressable
+                    onPress={() =>
+                      void Linking.openURL(
+                        `https://www.youtube.com/watch?v=${videoId}`,
+                      )
+                    }
+                    style={styles.openButton}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open in YouTube"
+                  >
+                    <Ionicons name="logo-youtube" size={16} color="#fff" />
+                    <Text style={styles.openButtonText}>Open in YouTube</Text>
+                  </Pressable>
+                </>
+              ) : null}
+            </>
+          )}
+        </View>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  frame: {
-    position: 'absolute',
-    zIndex: 60,
-    elevation: 24,
+  expandedFrame: {
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.md,
+    marginBottom: spacing.xl,
+    aspectRatio: 16 / 9,
+    borderRadius: 16,
     overflow: 'hidden',
     backgroundColor: '#000',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.borderSubtle,
   },
+  miniFrame: {
+    width: 96,
+    height: 54,
+    borderRadius: 8,
+    overflow: 'hidden',
+    backgroundColor: '#000',
+  },
   webview: { flex: 1, backgroundColor: '#000' },
+  placeholder: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    padding: spacing.md,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
+  placeholderText: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 17,
+  },
+  openButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.danger,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: 999,
+  },
+  openButtonText: { ...typography.caption, color: '#fff', fontWeight: '700' },
 });

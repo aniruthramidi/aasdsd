@@ -11,7 +11,6 @@ import { EmptyState } from '@/components/EmptyState';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { SkeletonRows } from '@/components/Skeleton';
 import { TrackRow } from '@/components/TrackRow';
-import { TRACK_BY_ID } from '@/data/catalog';
 import { tunelyApi } from '@/services/api';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { useBackendUrl } from '@/stores/useSettingsStore';
@@ -71,17 +70,15 @@ export default function LibraryScreen() {
   }, [loadRemote]);
 
   const localPlaylists = playlists.filter((pl) => !pl.isSystem);
-  const shownPlaylists = backendUrl
-    ? (remotePlaylists ?? localPlaylists)
-    : playlists;
+  const shownPlaylists = remotePlaylists ?? localPlaylists;
   const loading = Boolean(backendUrl && !remotePlaylists && !notice);
   const likedTracks = useMemo(
     () => likedTrackIds
-      .map((id) => (backendUrl ? remoteTracksById[id] : TRACK_BY_ID[id] ?? remoteTracksById[id]))
+      .map((id) => remoteTracksById[id])
       .filter((t): t is Track => Boolean(t)),
-    [likedTrackIds, remoteTracksById, backendUrl],
+    [likedTrackIds, remoteTracksById],
   );
-  const shownLiked = backendUrl ? (remoteLiked ?? likedTracks) : likedTracks;
+  const shownLiked = remoteLiked ?? likedTracks;
 
   const handleCreatePlaylist = async () => {
     const title = draftTitle.trim() || 'Untitled Playlist';

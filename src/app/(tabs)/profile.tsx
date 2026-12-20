@@ -25,7 +25,6 @@ type LinkState =
 
 export default function ProfileScreen() {
   const user = useAuthStore((s) => s.user);
-  const isDemo = useAuthStore((s) => s.isDemo);
   const signOut = useAuthStore((s) => s.signOut);
   const playlistsCount = useLibraryStore((s) => s.playlists.length);
   const likedCount = useLibraryStore((s) => s.likedTrackIds.length);
@@ -72,7 +71,7 @@ export default function ProfileScreen() {
           await tunelyApi.health();
           setSaveNote('Saved — backend reachable ✓');
         } else {
-          setSaveNote('Cleared — demo mode.');
+          setSaveNote('Reset to the default Tunely backend.');
         }
       } catch (err) {
         setSaveNote(err instanceof Error ? err.message : 'Saved, but backend not reachable yet.');
@@ -142,12 +141,12 @@ export default function ProfileScreen() {
         <View style={styles.profileCard}>
           <View style={styles.avatar}><Text style={styles.avatarText}>{initials}</Text></View>
           <View style={styles.profileMeta}>
-            <Text style={styles.displayName}>{user?.displayName ?? 'Tunely User'}</Text>
-            <Text style={styles.handle}>{user?.handle ?? '@tunely'}</Text>
+            <Text style={styles.displayName}>{user?.displayName ?? 'Tunely Listener'}</Text>
+            <Text style={styles.handle}>{user?.handle ?? 'Link YouTube in Profile'}</Text>
             <View style={styles.badge}>
               <View style={[styles.badgeDot,
-                { backgroundColor: isDemo ? colors.warning : colors.accent }]} />
-              <Text style={styles.badgeText}>{user?.planLabel ?? 'Tunely'}</Text>
+                { backgroundColor: colors.accent }]} />
+              <Text style={styles.badgeText}>{user?.planLabel ?? 'Real music only'}</Text>
             </View>
           </View>
         </View>
@@ -182,7 +181,7 @@ export default function ProfileScreen() {
                 : <Text style={styles.primaryBtnText}>Save & test</Text>}
             </Pressable>
             {backendUrl ? (
-              <Pressable onPress={() => { setDraftUrl(''); void setBackendUrl(''); setSaveNote('Cleared — demo mode.'); }}
+              <Pressable onPress={() => { setDraftUrl(''); void setBackendUrl(''); setSaveNote('Reset to the default Tunely backend.'); }}
                 style={styles.ghostBtn}>
                 <Text style={styles.ghostBtnText}>Clear</Text>
               </Pressable>
@@ -240,7 +239,7 @@ export default function ProfileScreen() {
           <Pressable onPress={resetLibrary}
             style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}>
             <Ionicons name="refresh-outline" size={18} color={colors.textPrimary} />
-            <Text style={styles.actionText}>Reset Demo Library</Text>
+            <Text style={styles.actionText}>Clear Library</Text>
           </Pressable>
           <Pressable
             onPress={async () => { clearPlayer(); await signOut(); }}
