@@ -850,6 +850,78 @@ function parseFreeMusicResult(raw: unknown): FreeMusicResult {
   return { tracks, errors, error: firstString(root.error) };
 }
 
+// --- TIDAL (/api/tidal, metadata only, deep links out to TIDAL) ---
+// The user links their own TIDAL account server-side via device OAuth;
+// the app never sees TIDAL tokens and never receives stream/audio URLs.
+// Tapping a result opens tidalUrl ("Open in TIDAL").
+
+export interface TidalStatus {
+  configured: boolean;
+  linked: boolean;
+  pending: boolean;
+  username: string | null;
+  reason: string | null;
+}
+
+export interface TidalLoginStart {
+  verificationUrl: string | null;
+  userCode: string | null;
+  expiresIn: number;
+  interval: number;
+}
+
+export interface TidalItem {
+  id: string;
+  type: 'track' | 'album' | 'artist' | 'playlist';
+  title: string;
+  artist: string | null;
+  album: string | null;
+  durationMs: number | null;
+  trackCount: number | null;
+  cover: string | null;
+  tidalUrl: string | null;
+}
+
+function parseTidalStatus(raw: unknown): TidalStatus {
+  const body = asRecord(raw);
+  const user = asRecord(body.user);
+  return {
+    configured: firstBoolean(body.configured, body.available) ?? false,
+    linked: firstBoolean(body.linked) ?? false,
+    pending: firstBoolean(body.pending) ?? false,
+    username: firstString(user.username, user.id),
+    reason: firstString(body.reason),
+  };
+}
+
+function parseTidalItem(raw: unknown): TidalItem | null {
+  const item = asRecord(raw);
+  const id = firstString(item.id);
+  const title = firstString(item.title, item.name);
+  if (!id || !title) return null;
+  const type = firstString(item.type);
+  return {
+    id,
+    type: type === 'album' || type === 'artist' || type === 'playlist'
+      ? type : 'track',
+    title,
+    artist: firstString(item.artist),
+    album: firstString(item.album),
+    durationMs: typeof item.durationMs === 'number' ? item.durationMs : null,
+    trackCount: typeof item.trackCount === 'number' ? item.trackCount : null,
+    cover: firstString(item.cover, item.thumbnailUrl),
+    tidalUrl: firstString(item.tidalUrl),
+  };
+}
+
+function parseTidalItems(raw: unknown, key: string): TidalItem[] {
+  const body = asRecord(raw);
+  const list = Array.isArray(body[key]) ? body[key]
+    : Array.isArray(body.results) ? body.results : [];
+  return list.map(parseTidalItem).filter((i): i is TidalItem => i !== null);
+}
+
+
 export const tunelyApi = {
   health: () => request<{ ok: boolean }>('/api/health'),
   search: (q: string, filter?: SearchFilter) =>
@@ -1105,4 +1177,56 @@ export const tunelyApi = {
     return parseFreeMusicResult(
       await request<unknown>(`/api/free-music/search?${params.toString()}`));
   },
+  // --- TIDAL (metadata only; opens TIDAL via deep link) ---
+
+  tidalStatus: async (): Promise<TidalStatus> => {
+    try {
+      return parseTidalStatus(await request<unknown>('/api/tidal/status'));
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 501)) {
+        return { configured: false, linked: false, pending: false,
+                 username: null, reason: 'TIDAL is not available on this backend yet.' };
+      }
+      throw err;
+    }
+  },
+
+  /** Start device OAuth; open verificationUrl and approve there. */
+  tidalLoginStart: async (): Promise<TidalLoginStart> => {
+    const body = asRecord(await request<unknown>('/api/tidal/login/start',
+      { method: 'POST' }));
+    return {
+      verificationUrl: firstString(body.verificationUrl, body.verificationUri),
+      userCode: firstString(body.userCode),
+      expiresIn: typeof body.expiresIn === 'number' ? body.expiresIn : 300,
+      interval: typeof body.interval === 'number' ? body.interval : 5,
+    };
+  },
+
+  /** Poll device OAuth once. */
+  tidalLoginCheck: async (): Promise<TidalStatus & { expired: boolean }> => {
+    const raw = await request<unknown>('/api/tidal/login/check',
+      { method: 'POST' });
+    return { ...parseTidalStatus(raw),
+             expired: firstBoolean(asRecord(raw).expired) ?? false };
+  },
+
+  tidalLogout: async (): Promise<void> => {
+    await request('/api/tidal/logout', { method: 'POST' });
+  },
+
+  tidalSearch: async (q: string, limit = 20): Promise<TidalItem[]> =>
+    parseTidalItems(await request<unknown>(
+      `/api/tidal/search?${new URLSearchParams(
+        { q: q.trim(), type: 'all', limit: String(limit) }).toString()}`),
+      'results'),
+
+  tidalPlaylists: async (): Promise<TidalItem[]> =>
+    parseTidalItems(await request<unknown>('/api/tidal/playlists'),
+      'playlists'),
+
+  tidalFavorites: async (): Promise<TidalItem[]> =>
+    parseTidalItems(await request<unknown>(
+      '/api/tidal/favorites?type=tracks'), 'tracks'),
+
 };

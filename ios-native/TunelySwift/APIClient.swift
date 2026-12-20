@@ -437,6 +437,84 @@ struct APIClient {
         )
     }
 
+
+    // MARK: - TIDAL (metadata only, deep links out to TIDAL)
+    //
+    // Server-side device OAuth (`/api/tidal/*`); the app never sees
+    // TIDAL tokens and never receives stream/audio URLs. Tapping an
+    // item opens its tidal.com deep link ("Open in TIDAL").
+
+    func tidalStatus() async throws -> TidalStatus {
+        Self.parseTidalStatus(from: try await getJSON(path: "/api/tidal/status"))
+    }
+
+    func tidalLoginStart() async throws -> TidalLoginStart {
+        let data = try await requestData(path: "/api/tidal/login/start", method: "POST")
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        return TidalLoginStart(
+            verificationURL: Self.string(json, ["verificationUrl", "verificationUri"])
+                .flatMap { URL(string: $0) },
+            userCode: Self.string(json, ["userCode"]),
+            expiresIn: (json["expiresIn"] as? NSNumber)?.intValue ?? 300,
+            interval: (json["interval"] as? NSNumber)?.intValue ?? 5
+        )
+    }
+
+    func tidalLoginCheck() async throws -> TidalStatus {
+        let data = try await requestData(path: "/api/tidal/login/check", method: "POST")
+        let json = (try? JSONSerialization.jsonObject(with: data)) ?? [:]
+        return Self.parseTidalStatus(from: json)
+    }
+
+    func tidalLogout() async throws {
+        _ = try await requestData(path: "/api/tidal/logout", method: "POST")
+    }
+
+    func tidalPlaylists() async throws -> [TidalItem] {
+        let json = try await getJSON(path: "/api/tidal/playlists")
+        return Self.parseTidalItems(from: json, key: "playlists")
+    }
+
+    func tidalSearch(query: String) async throws -> [TidalItem] {
+        let json = try await getJSON(
+            path: "/api/tidal/search",
+            queryItems: [URLQueryItem(name: "q", value: query),
+                         URLQueryItem(name: "type", value: "all")]
+        )
+        return Self.parseTidalItems(from: json, key: "results")
+    }
+
+    static func parseTidalStatus(from json: Any) -> TidalStatus {
+        guard let body = json as? [String: Any] else { return TidalStatus() }
+        let user = body["user"] as? [String: Any] ?? [:]
+        return TidalStatus(
+            linked: body["linked"] as? Bool ?? false,
+            configured: (body["configured"] as? Bool)
+                ?? (body["available"] as? Bool),
+            pending: body["pending"] as? Bool ?? false,
+            username: string(user, ["username", "id"])
+        )
+    }
+
+    static func parseTidalItems(from json: Any, key: String) -> [TidalItem] {
+        guard let body = json as? [String: Any] else { return [] }
+        let list = (body[key] as? [[String: Any]])
+            ?? (body["results"] as? [[String: Any]]) ?? []
+        return list.compactMap { item in
+            guard let id = string(item, ["id"]),
+                  let title = string(item, ["title", "name"]) else { return nil }
+            return TidalItem(
+                id: id,
+                type: string(item, ["type"]) ?? "track",
+                title: title,
+                artist: string(item, ["artist"]),
+                coverURL: string(item, ["cover", "thumbnailUrl"])
+                    .flatMap { URL(string: $0) },
+                tidalURL: string(item, ["tidalUrl"]).flatMap { URL(string: $0) }
+            )
+        }
+    }
+
     // MARK: - Transport
 
     private func getJSON(path: String, queryItems: [URLQueryItem] = []) async throws -> Any {

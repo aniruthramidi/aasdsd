@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ScreenHeader } from '@/components/ScreenHeader';
+import { TidalCard } from '@/components/TidalCard';
 import { tunelyApi } from '@/services/api';
 import { playTestTone } from '@/services/audioDiagnostics';
 import { useAuthStore } from '@/stores/useAuthStore';
@@ -159,7 +160,7 @@ export default function ProfileScreen() {
             onRefresh={async () => { setRefreshing(true); await refreshDiscordStatus(); setRefreshing(false); }}
             tintColor={colors.accent} colors={[colors.accent]} />
         }>
-        <ScreenHeader title="Profile" subtitle="Account, backend, and Discord" />
+        <ScreenHeader title="Profile" subtitle="Account, backend, Discord, and TIDAL" />
 
         <View style={styles.profileCard}>
           {discordLinked && discordUser?.avatarUrl ? (
@@ -404,6 +405,8 @@ export default function ProfileScreen() {
             Presence shows via desktop companion app - mobile cannot set Discord RPC directly
           </Text>
         </View>
+
+        <TidalCard />
 
         <View style={styles.actions}>
           <Pressable onPress={resetLibrary}

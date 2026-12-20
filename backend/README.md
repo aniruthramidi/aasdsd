@@ -45,6 +45,16 @@ returns `{taskId, status}`: by default `prompt` is a song description
 error}`. Upstream 401/402/429 pass through; other upstream failures
 are 502.
 
+TIDAL (`/api/tidal/*`, `app/tidal.py`, EbbLabs/python-tidal `tidalapi`,
+needs Python >=3.11): the user links their own TIDAL account via device
+OAuth (`POST /api/tidal/login/start` -> verification link + code, approve
+in browser, poll `/api/tidal/login/check`). Tokens are stored server-side
+only (`tidal-session.json`, 0600, in the data dir -- `/tmp` on Vercel, so
+linking may not survive cold starts; `backend/data/` locally, gitignored)
+and never returned to clients. **Metadata only**: search / user playlists
+/ favorites with `tidal.com` deep links ("Open in TIDAL"); stream URLs /
+downloads are never fetched. No password handling, no env vars needed.
+
 Free Music (`/api/free-music/*`, `app/free_music.py`) is full songs that
 are Creative Commons / public domain, each with licence + attribution:
 Openverse (anonymous, or `OPENVERSE_CLIENT_ID`/`OPENVERSE_CLIENT_SECRET`
@@ -146,6 +156,8 @@ Public (no key, no login):
 | GET | `/api/spotify23/status` · `/search?q=&type=tracks\|albums\|artists\|playlists` · `/track/{id}` · `/album/{id}` · `/artist/{id}` · `/lyrics/{trackId}` | optional RapidAPI metadata/search/lyrics; needs `RAPIDAPI_KEY`, clear 503 without it; no download/stream |
 | GET | `/api/generate/status` | `{source:"musicapi", configured, available, reason}` |
 | POST | `/api/generate` | `{prompt, tags?, title?, customMode?, mv?}` → `{taskId, status}`; description mode unless `customMode` or title+tags (prompt = lyrics); needs `MUSICAPI_KEY`, clear 503 without it |
+| GET | `/api/tidal/status` · POST `/api/tidal/login/start` · GET/POST `/api/tidal/login/check` · POST `/api/tidal/logout` | device-OAuth account linking; tokens server-side only |
+| GET | `/api/tidal/search?q=&type=all\|tracks\|albums\|artists\|playlists` · `/api/tidal/playlists` · `/api/tidal/favorites?type=tracks\|albums\|artists\|playlists` | metadata only + `tidalUrl` deep links; 401 when not linked; no stream/audio URLs |
 | GET | `/api/free-music/status` | per-source `{configured, available, reason}` for openverse/archive/ccmixter/freesound/musopen/napster/7digital |
 | GET | `/api/free-music/search?q=&source=all\|openverse\|archive\|ccmixter\|freesound\|musopen\|napster\|7digital&limit=1..50` | normalized CC/public-domain full-audio tracks (+ licensed previews); `all` merges round-robin with per-source `errors` |
 | GET | `/api/free-music/{source}/search?q=&limit=` · `/{source}/status` | single-source search / status |

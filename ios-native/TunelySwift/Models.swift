@@ -184,3 +184,30 @@ struct DiscordStatus: Equatable {
         displayName ?? username ?? "Discord"
     }
 }
+
+/// TIDAL linking state from `GET /api/tidal/status`. Linking is
+/// server-side device OAuth; the app never sees TIDAL tokens and
+/// never receives stream/audio URLs (metadata + deep links only).
+struct TidalStatus: Equatable {
+    var linked = false
+    var configured: Bool?
+    var pending = false
+    var username: String?
+}
+
+struct TidalLoginStart: Equatable {
+    var verificationURL: URL?
+    var userCode: String?
+    var expiresIn = 300
+    var interval = 5
+}
+
+/// One TIDAL metadata item; tapping opens `tidalURL` in TIDAL.
+struct TidalItem: Identifiable, Equatable {
+    var id: String
+    var type: String
+    var title: String
+    var artist: String?
+    var coverURL: URL?
+    var tidalURL: URL?
+}

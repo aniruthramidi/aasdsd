@@ -11,6 +11,7 @@ struct ProfileView: View {
                 AudioDiagnosticsSection()
                 DiscordSection()
                 SpotifySection()
+                TidalSection()
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -453,6 +454,180 @@ private struct AudioDiagnosticsSection: View {
             .listRowBackground(Theme.background)
         } header: {
             Text("Audio")
+        }
+    }
+}
+
+// MARK: - TIDAL
+
+/// TIDAL linking is server-side device OAuth on the Tunely backend
+/// (`/api/tidal/*`); the app never sees TIDAL tokens. Metadata only:
+/// playlists/search rows open in TIDAL ("Open in TIDAL") — Tunely
+/// does not play TIDAL audio.
+private struct TidalSection: View {
+    @Environment(\.openURL) private var openURL
+
+    @State private var status: TidalStatus?
+    @State private var playlists: [TidalItem] = []
+    @State private var isWorking = false
+    @State private var pendingCode: String?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        Section {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("TIDAL").font(.headline)
+                    Text(statusLabel)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if isWorking { ProgressView() }
+            }
+            .padding(.vertical, 4)
+            .listRowBackground(Theme.background)
+
+            if status?.linked == true {
+                ForEach(playlists.prefix(10)) { item in
+                    Button {
+                        if let url = item.tidalURL { openURL(url) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title).foregroundStyle(.primary)
+                                if let artist = item.artist {
+                                    Text(artist)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Text("Open in TIDAL")
+                                .font(.caption)
+                                .foregroundStyle(Theme.accent)
+                        }
+                    }
+                    .listRowBackground(Theme.background)
+                }
+                Button(role: .destructive) {
+                    Task { await disconnect() }
+                } label: {
+                    Label("Disconnect TIDAL", systemImage: "link.badge.minus")
+                }
+                .disabled(isWorking)
+                .listRowBackground(Theme.background)
+            } else {
+                if let pendingCode {
+                    Text("Code: \(pendingCode) — approve in the browser, then tap Check.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(Theme.background)
+                    Button {
+                        Task { await check() }
+                    } label: {
+                        Label("Check TIDAL login", systemImage: "checkmark.circle")
+                    }
+                    .disabled(isWorking)
+                    .listRowBackground(Theme.background)
+                }
+                Button {
+                    Task { await connect() }
+                } label: {
+                    Label("Connect TIDAL", systemImage: "link")
+                }
+                .disabled(isWorking || status == nil)
+                .listRowBackground(Theme.background)
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .listRowBackground(Theme.background)
+            }
+
+            Text("Songs open in TIDAL — Tunely does not play TIDAL audio.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .listRowBackground(Theme.background)
+        } header: {
+            Text("TIDAL")
+        }
+        .task { await refresh() }
+    }
+
+    private var statusLabel: String {
+        guard let status else { return "Checking…" }
+        if status.configured == false { return "Not set up on the backend" }
+        if status.linked {
+            return status.username.map { "Linked as \($0)" } ?? "Linked"
+        }
+        return "Not linked"
+    }
+
+    private func refresh() async {
+        do {
+            status = try await APIClient.shared.tidalStatus()
+            errorMessage = nil
+            if status?.linked == true {
+                playlists = (try? await APIClient.shared.tidalPlaylists()) ?? []
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func connect() async {
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            let start = try await APIClient.shared.tidalLoginStart()
+            pendingCode = start.userCode
+            if let url = start.verificationURL { openURL(url) }
+            // Poll check until linked or the code expires.
+            let deadline = Date().addingTimeInterval(TimeInterval(start.expiresIn))
+            while Date() < deadline {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(max(3, start.interval)) * 1_000_000_000)
+                let check = try await APIClient.shared.tidalLoginCheck()
+                if check.linked {
+                    status = check
+                    pendingCode = nil
+                    await refresh()
+                    return
+                }
+            }
+            errorMessage = "TIDAL login expired. Tap Connect TIDAL to try again."
+            pendingCode = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func check() async {
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            status = try await APIClient.shared.tidalLoginCheck()
+            if status?.linked == true {
+                pendingCode = nil
+                await refresh()
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func disconnect() async {
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await APIClient.shared.tidalLogout()
+            playlists = []
+            await refresh()
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 }

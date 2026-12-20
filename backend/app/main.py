@@ -21,6 +21,10 @@ Optional MusicAPI.ai AI song generation (app/musicapi.py,
 MUSICAPI_KEY env; /api/generate/* disabled with a clear 503/status
 when absent, and nothing is called upstream without the key).
 
+TIDAL (app/tidal.py, tidalapi): user links own account via device
+OAuth; metadata search/playlists/favorites only, deep links out to
+TIDAL, never stream URLs. /api/tidal/*.
+
 Free Music (app/free_music.py): CC/public-domain full audio from
 Openverse, Internet Archive, ccMixter, Freesound (FREESOUND_API_KEY)
 and Musopen (via Archive), plus optional licensed Napster/7digital
@@ -64,6 +68,8 @@ from .musicapi import (MAX_PROMPT_LENGTH, MAX_TAGS_LENGTH, MAX_TITLE_LENGTH,
 from .musicbrainz import MusicBrainzError, default_musicbrainz_client
 from .spotify23 import (Spotify23Error, Spotify23NotConfigured,
                         default_spotify23_client, spotify23_configured)
+from .tidal import (TidalError, TidalNotConfigured, TidalNotLinked,
+                    default_tidal_client, tidal_available)
 from .verome import default_verome_client, verome_base_url
 from .normalize import (normalize_album, normalize_artist, normalize_playlist,
                         normalize_search_result, normalize_song)
@@ -462,6 +468,9 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
     # Injectable for tests; singleton keeps the Free Music TTL cache.
     app.state.free_music_client_factory: Callable[[], Any] = \
         default_free_music_client
+    # Injectable for tests; singleton keeps TIDAL pending-login/session.
+    app.state.tidal_client_factory: Callable[[], Any] = \
+        default_tidal_client
     app.state._public_client = None
 
     def public_client():
@@ -540,6 +549,13 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         except Exception:
             return {}
 
+    def tidal_linked() -> bool:
+        try:
+            client = app.state.tidal_client_factory()
+            return bool(client and client.status().get("linked"))
+        except Exception:
+            return False
+
     @app.get("/api/health")
     def health():
         free_music = free_music_status()
@@ -551,6 +567,8 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                 "musicbrainzConfigured": True,  # no key required
                 "spotify23Configured": spotify23_configured(),
                 "musicapiConfigured": musicapi_is_configured(),
+                "tidalConfigured": tidal_available(),
+                "tidalLinked": tidal_linked(),
                 "freeMusic": free_music,
                 "openverseConfigured": bool(
                     (free_music.get("openverse") or {}).get("configured")),
@@ -1144,6 +1162,79 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         """Poll a generation -> {taskId, status, songs, error} with
         status pending | running | succeeded | failed."""
         return musicapi_guard(lambda: musicapi_client().task(task_id))
+
+
+    # ------------------------------- tidal ------------------------------- #
+    # TIDAL via tidalapi (app/tidal.py): device-OAuth account linking,
+    # METADATA ONLY (search/playlists/favorites + tidal.com deep links).
+    # No stream URLs / downloads ever; tokens stay server-side.
+    def tidal_client():
+        client = app.state.tidal_client_factory()
+        if client is None:
+            raise HTTPException(503, "TIDAL is not available on the server.")
+        return client
+
+    def tidal_guard(fn):
+        try:
+            return fn()
+        except HTTPException:
+            raise
+        except TidalNotConfigured as e:
+            raise HTTPException(503, _redact(e)) from e
+        except TidalNotLinked as e:
+            raise HTTPException(401, _redact(e)) from e
+        except TidalError as e:
+            status = e.status if e.status in (401, 422, 429, 503) else 502
+            raise HTTPException(status, _redact(e)) from e
+        except Exception as e:
+            raise HTTPException(502, f"TIDAL request failed: {_redact(e)}") from e
+
+    @app.get("/api/tidal/status")
+    def tidal_status_route():
+        try:
+            return tidal_client().status()
+        except HTTPException:
+            return {"source": "tidal", "configured": False, "linked": False,
+                    "available": False, "user": None,
+                    "reason": "TIDAL is not available on the server."}
+        except Exception:
+            return {"source": "tidal", "configured": tidal_available(),
+                    "linked": False, "available": tidal_available(),
+                    "user": None, "reason": "TIDAL status unavailable."}
+
+    @app.post("/api/tidal/login/start")
+    def tidal_login_start():
+        """Start device OAuth -> {verificationUrl, userCode, expiresIn}."""
+        return tidal_guard(lambda: tidal_client().login_start())
+
+    @app.get("/api/tidal/login/check")
+    @app.post("/api/tidal/login/check")
+    def tidal_login_check():
+        """Poll device OAuth once -> {linked, pending, user?}."""
+        return tidal_guard(lambda: tidal_client().login_check())
+
+    @app.post("/api/tidal/logout")
+    def tidal_logout():
+        return tidal_guard(lambda: tidal_client().logout())
+
+    @app.get("/api/tidal/search")
+    def tidal_search(q: str = Query(min_length=1, max_length=200),
+                     type: str = Query(default="all", pattern=(
+                         "^(all|tracks|albums|artists|playlists|"
+                         "track|album|artist|playlist|song|songs)$")),
+                     limit: int = Query(default=20, ge=1, le=50)):
+        return tidal_guard(lambda: tidal_client().search(q, type, limit))
+
+    @app.get("/api/tidal/playlists")
+    def tidal_playlists(limit: int = Query(default=50, ge=1, le=100)):
+        return tidal_guard(lambda: tidal_client().playlists(limit))
+
+    @app.get("/api/tidal/favorites")
+    def tidal_favorites(type: str = Query(default="tracks", pattern=(
+                            "^(tracks|albums|artists|playlists|"
+                            "track|album|artist|playlist|song|songs)$")),
+                        limit: int = Query(default=50, ge=1, le=100)):
+        return tidal_guard(lambda: tidal_client().favorites(type, limit))
 
     # ---------------------------- free music ----------------------------- #
     # CC/public-domain full audio (Openverse, Internet Archive, ccMixter,
