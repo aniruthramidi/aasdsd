@@ -38,7 +38,7 @@ yarn-error.*
 
 # generated native folders
 /ios
-/android
+# /android is committed (text/config) for Android Studio; binaries regenerated via prebuild
 
 # Tunely backend
 backend/.venv/
