@@ -304,7 +304,12 @@ final class PlayerStore: ObservableObject {
         previewStatus = .loading
         previewTask = Task { [weak self] in
             // Free Music: play the direct CC/public-domain file in full.
-            let url = track.audioURL ?? await Self.findPreviewURL(for: track)
+            let url: URL?
+            if let audioURL = track.audioURL {
+                url = audioURL
+            } else {
+                url = await Self.findPreviewURL(for: track)
+            }
             guard let self, !Task.isCancelled, self.current?.id == track.id,
                   !self.showFullSong else { return }
             guard let url else {
