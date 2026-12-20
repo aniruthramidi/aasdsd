@@ -5,29 +5,23 @@ import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { ArtworkTile } from '@/components/ArtworkTile';
 import { YouTubeEmbedPlayer } from '@/components/YouTubeEmbedPlayer';
 import { usePlayerStore } from '@/stores/usePlayerStore';
-import { colors, radii, spacing, typography } from '@/theme/tokens';
+import { colors, spacing, typography } from '@/theme/tokens';
 
 interface MiniPlayerProps {
   bottomOffset: number;
 }
 
+/** Floating pill mini-player (Apple Music style). */
 export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
-  const positionMs = usePlayerStore((state) => state.positionMs);
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const skipNext = usePlayerStore((state) => state.skipNext);
-  const skipPrevious = usePlayerStore((state) => state.skipPrevious);
   const playerExpanded = usePlayerStore((state) => state.playerExpanded);
   const playbackMode = usePlayerStore((state) => state.playbackMode);
   const previewArtworkUrl = usePlayerStore((state) => state.previewArtworkUrl);
 
   if (!currentTrack) return null;
-
-  const progress =
-    currentTrack.durationMs > 0
-      ? Math.min(1, Math.max(0, positionMs / currentTrack.durationMs))
-      : 0;
 
   return (
     <Animated.View
@@ -41,69 +35,42 @@ export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
         accessibilityRole="button"
         accessibilityLabel={`Now playing ${currentTrack.title} by ${currentTrack.artist}. Tap to expand.`}
       >
-        {currentTrack.source === 'youtube' &&
-        playbackMode === 'youtube' &&
-        !playerExpanded ? (
+        {currentTrack.source === 'youtube' && playbackMode === 'youtube' && !playerExpanded ? (
           <YouTubeEmbedPlayer variant="mini" />
         ) : (
           <ArtworkTile
             artwork={currentTrack.artwork}
-            size={48}
-            borderRadius={9}
+            size={42}
+            borderRadius={7}
             showRing={false}
             thumbnailUrl={previewArtworkUrl ?? currentTrack.thumbnailUrl}
           />
         )}
 
         <View style={styles.meta}>
-          <Text numberOfLines={1} style={styles.title}>
-            {currentTrack.title}
-          </Text>
-          <Text numberOfLines={1} style={styles.artist}>
-            {currentTrack.artist}
-          </Text>
+          <Text numberOfLines={1} style={styles.title}>{currentTrack.title}</Text>
+          <Text numberOfLines={1} style={styles.artist}>{currentTrack.artist}</Text>
         </View>
 
-        <View style={styles.controls}>
-          <Pressable
-            onPress={skipPrevious}
-            hitSlop={10}
-            style={styles.nextButton}
-            accessibilityRole="button"
-            accessibilityLabel="Previous track"
-          >
-            <Ionicons name="play-skip-back" size={18} color={colors.textPrimary} />
-          </Pressable>
+        <Pressable
+          onPress={togglePlayPause}
+          hitSlop={12}
+          style={styles.control}
+          accessibilityRole="button"
+          accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
+        >
+          <Ionicons name={isPlaying ? 'pause' : 'play'} size={26} color="#fff" />
+        </Pressable>
 
-          <Pressable
-            onPress={togglePlayPause}
-            hitSlop={10}
-            style={styles.playButton}
-            accessibilityRole="button"
-            accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
-          >
-            <Ionicons
-              name={isPlaying ? 'pause' : 'play'}
-              size={18}
-              color={colors.accentText}
-              style={!isPlaying ? styles.playIconOffset : undefined}
-            />
-          </Pressable>
-
-          <Pressable
-            onPress={skipNext}
-            hitSlop={10}
-            style={styles.nextButton}
-            accessibilityRole="button"
-            accessibilityLabel="Next track"
-          >
-            <Ionicons name="play-skip-forward" size={18} color={colors.textPrimary} />
-          </Pressable>
-        </View>
-
-        <View style={styles.progressTrack}>
-          <View style={[styles.progressFill, { width: `${progress * 100}%` }]} />
-        </View>
+        <Pressable
+          onPress={skipNext}
+          hitSlop={12}
+          style={styles.control}
+          accessibilityRole="button"
+          accessibilityLabel="Next track"
+        >
+          <Ionicons name="play-forward" size={26} color="#fff" />
+        </Pressable>
       </Pressable>
     </Animated.View>
   );
@@ -119,69 +86,24 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 58,
     backgroundColor: colors.miniPlayer,
-    borderRadius: radii.lg,
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: spacing.sm,
+    borderRadius: 999,
+    paddingLeft: spacing.sm,
+    paddingRight: spacing.lg,
+    paddingVertical: 7,
     gap: spacing.md,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.4,
-    shadowRadius: 16,
-    elevation: 10,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.5,
+    shadowRadius: 20,
+    elevation: 14,
   },
-  pressed: {
-    opacity: 0.92,
-  },
-  videoSlot: { width: 96, height: 54, borderRadius: 8, backgroundColor: '#000' },
-  meta: {
-    flex: 1,
-    gap: 1,
-  },
-  title: {
-    ...typography.subtitle,
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  artist: {
-    ...typography.caption,
-    color: colors.textSecondary,
-  },
-  controls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  playButton: {
-    width: 34,
-    height: 34,
-    borderRadius: radii.pill,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  playIconOffset: {
-    marginLeft: 2,
-  },
-  nextButton: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  progressTrack: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 2,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  progressFill: {
-    height: '100%',
-    backgroundColor: colors.accent,
-  },
+  pressed: { opacity: 0.92 },
+  meta: { flex: 1, gap: 1 },
+  title: { ...typography.subtitle, fontSize: 15, color: '#fff' },
+  artist: { ...typography.body, fontSize: 13, color: colors.textSecondary },
+  control: { alignItems: 'center', justifyContent: 'center' },
 });

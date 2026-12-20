@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { ArtworkPalette, Playlist, Track } from '@/types/music';
 
 const CUSTOM_ARTWORKS: ArtworkPalette[] = [
-  { primary: '#1E2A78', secondary: '#2EE59D', glow: '#536DFE', icon: 'musical-notes' },
+  { primary: '#1E2A78', secondary: '#0A84FF', glow: '#536DFE', icon: 'musical-notes' },
   { primary: '#3B1E54', secondary: '#C77DFF', glow: '#7C6CFF', icon: 'disc' },
   { primary: '#163A3E', secondary: '#80FFDB', glow: '#2A6F72', icon: 'headset' },
   { primary: '#4A1942', secondary: '#FF758F', glow: '#C83E4D', icon: 'sparkles' },

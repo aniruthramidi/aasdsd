@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image,
   LayoutChangeEvent,
@@ -9,13 +9,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-} from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArtworkTile } from '@/components/ArtworkTile';
 import { EmptyState } from '@/components/EmptyState';
@@ -25,571 +22,387 @@ import { isApiConfigured, tunelyApi } from '@/services/api';
 import { highResArtwork } from '@/services/preview';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
-import { colors, radii, spacing, typography } from '@/theme/tokens';
+import { colors, spacing, typography } from '@/theme/tokens';
 import { formatDuration } from '@/utils/format';
 
 export default function PlayerModal() {
-  const currentTrack = usePlayerStore((state) => state.currentTrack);
-  const queue = usePlayerStore((state) => state.queue);
-  const isPlaying = usePlayerStore((state) => state.isPlaying);
-  const positionMs = usePlayerStore((state) => state.positionMs);
-  const shuffle = usePlayerStore((state) => state.shuffle);
-  const repeatMode = usePlayerStore((state) => state.repeatMode);
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const queue = usePlayerStore((s) => s.queue);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const positionMs = usePlayerStore((s) => s.positionMs);
+  const shuffle = usePlayerStore((s) => s.shuffle);
+  const repeatMode = usePlayerStore((s) => s.repeatMode);
+  const togglePlayPause = usePlayerStore((s) => s.togglePlayPause);
+  const skipNext = usePlayerStore((s) => s.skipNext);
+  const skipPrevious = usePlayerStore((s) => s.skipPrevious);
+  const seekTo = usePlayerStore((s) => s.seekTo);
+  const playbackError = usePlayerStore((s) => s.playbackError);
+  const playbackMode = usePlayerStore((s) => s.playbackMode);
+  const setPlaybackMode = usePlayerStore((s) => s.setPlaybackMode);
+  const previewStatus = usePlayerStore((s) => s.previewStatus);
+  const previewArtworkUrl = usePlayerStore((s) => s.previewArtworkUrl);
+  const previewDurationMs = usePlayerStore((s) => s.previewDurationMs);
+  const setPlayerExpanded = usePlayerStore((s) => s.setPlayerExpanded);
+  const toggleShuffle = usePlayerStore((s) => s.toggleShuffle);
+  const cycleRepeat = usePlayerStore((s) => s.cycleRepeat);
+  const volume = usePlayerStore((s) => s.volume);
+  const setVolume = usePlayerStore((s) => s.setVolume);
 
-  const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
-  const skipNext = usePlayerStore((state) => state.skipNext);
-  const skipPrevious = usePlayerStore((state) => state.skipPrevious);
-  const seekTo = usePlayerStore((state) => state.seekTo);
-  const playbackError = usePlayerStore((state) => state.playbackError);
-  const playbackMode = usePlayerStore((state) => state.playbackMode);
-  const setPlaybackMode = usePlayerStore((state) => state.setPlaybackMode);
-  const previewStatus = usePlayerStore((state) => state.previewStatus);
-  const previewArtworkUrl = usePlayerStore((state) => state.previewArtworkUrl);
-  const previewDurationMs = usePlayerStore((state) => state.previewDurationMs);
-  const setPlayerExpanded = usePlayerStore((state) => state.setPlayerExpanded);
-  const toggleShuffle = usePlayerStore((state) => state.toggleShuffle);
-  const cycleRepeat = usePlayerStore((state) => state.cycleRepeat);
+  const isLiked = useLibraryStore((s) => (currentTrack ? s.likedTrackIds.includes(currentTrack.id) : false));
+  const toggleLike = useLibraryStore((s) => s.toggleLike);
 
-  const isLiked = useLibraryStore((state) =>
-    currentTrack ? state.likedTrackIds.includes(currentTrack.id) : false,
-  );
-  const toggleLike = useLibraryStore((state) => state.toggleLike);
-
+  const { width } = useWindowDimensions();
   const [barWidth, setBarWidth] = useState(0);
+  const [volumeWidth, setVolumeWidth] = useState(0);
+  const [showQueue, setShowQueue] = useState(false);
+  const [showMenu, setShowMenu] = useState(false);
+  const [showLyricsNote, setShowLyricsNote] = useState(false);
+  const scrollRef = useRef<{ scrollToEnd: (o?: { animated?: boolean }) => void } | null>(null);
 
-  // Expand the global YouTube embed into this screen while focused;
-  // it shrinks back to the visible mini-player video on close.
   useFocusEffect(
     useCallback(() => {
       setPlayerExpanded(true);
       return () => setPlayerExpanded(false);
     }, [setPlayerExpanded]),
   );
-  const artworkScale = useSharedValue(isPlaying ? 1 : 0.92);
 
+  const artworkScale = useSharedValue(isPlaying ? 1 : 0.94);
   useEffect(() => {
-    artworkScale.value = withSpring(isPlaying ? 1 : 0.92, {
-      damping: 16,
-      stiffness: 160,
-    });
+    artworkScale.value = withSpring(isPlaying ? 1 : 0.94, { damping: 18, stiffness: 160 });
   }, [isPlaying, artworkScale]);
-
-  const artworkAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: artworkScale.value }],
-  }));
+  const artworkAnimStyle = useAnimatedStyle(() => ({ transform: [{ scale: artworkScale.value }] }));
 
   if (!currentTrack) {
     return (
       <SafeAreaView style={styles.safeArea}>
-        <View style={styles.topBar}>
-          <Pressable onPress={() => router.back()} style={styles.closeBtn} hitSlop={10}>
-            <Ionicons name="chevron-down" size={24} color={colors.textPrimary} />
-          </Pressable>
-        </View>
-        <EmptyState
-          icon="musical-notes-outline"
-          title="Nothing playing"
-          description="Pick any track to start your Tunely session."
-        />
+        <View style={styles.grabWrap}><View style={styles.grabHandle} /></View>
+        <EmptyState icon="musical-notes-outline" title="Nothing playing" description="Pick any track to start listening." />
       </SafeAreaView>
     );
   }
 
   const displayDurationMs =
-    playbackMode === 'preview' && currentTrack.source === 'youtube'
-      ? previewDurationMs
-      : currentTrack.durationMs;
-  const progress =
-    displayDurationMs > 0
-      ? Math.min(1, Math.max(0, positionMs / displayDurationMs))
-      : 0;
-  const squareArtwork =
-    previewArtworkUrl ?? highResArtwork(currentTrack.thumbnailUrl);
+    playbackMode === 'preview' && currentTrack.source === 'youtube' ? previewDurationMs : currentTrack.durationMs;
+  const progress = displayDurationMs > 0 ? Math.min(1, Math.max(0, positionMs / displayDurationMs)) : 0;
+  const remainingMs = Math.max(0, displayDurationMs - positionMs);
+  const squareArtwork = previewArtworkUrl ?? highResArtwork(currentTrack.thumbnailUrl);
+  const artworkSize = Math.min(width - 72, 340);
 
-  const handleBarLayout = (event: LayoutChangeEvent) => {
-    setBarWidth(event.nativeEvent.layout.width);
+  const onBarLayout = (e: LayoutChangeEvent) => setBarWidth(e.nativeEvent.layout.width);
+  const onSeek = (x: number) => {
+    if (barWidth <= 0) return;
+    seekTo(Math.min(1, Math.max(0, x / barWidth)) * displayDurationMs);
+  };
+  const onVolumeLayout = (e: LayoutChangeEvent) => setVolumeWidth(e.nativeEvent.layout.width);
+  const onVolume = (x: number) => {
+    if (volumeWidth <= 0) return;
+    setVolume(Math.min(1, Math.max(0, x / volumeWidth)));
   };
 
-  const handleSeekPress = (locationX: number) => {
-    if (barWidth <= 0) return;
-    const ratio = Math.min(1, Math.max(0, locationX / barWidth));
-    seekTo(ratio * displayDurationMs);
+  const toggleFullSong = () => {
+    const next = playbackMode === 'youtube' ? 'preview' : 'youtube';
+    setPlaybackMode(next);
+    if (next === 'youtube') {
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 350);
+    }
   };
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      <View
-        style={[
-          styles.ambientGlow,
-          { backgroundColor: currentTrack.artwork.glow },
-        ]}
-      />
+    <View style={styles.root}>
+      {squareArtwork ? (
+        <Image source={{ uri: squareArtwork }} style={styles.bgImage} blurRadius={70} resizeMode="cover" />
+      ) : null}
+      <View style={styles.bgTint} />
 
-      <View style={styles.topBar}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <Pressable
           onPress={() => router.back()}
-          style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}
-          hitSlop={10}
+          style={styles.grabWrap}
           accessibilityRole="button"
           accessibilityLabel="Close player"
         >
-          <Ionicons name="chevron-down" size={24} color={colors.textPrimary} />
+          <View style={styles.grabHandle} />
         </Pressable>
-        <View style={styles.headerCenter}>
-          <Text style={styles.playingFrom}>NOW PLAYING</Text>
-          <Text numberOfLines={1} style={styles.albumLabel}>
-            {currentTrack.album}
-          </Text>
-        </View>
-        <View style={styles.topSpacer} />
-      </View>
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        <Animated.View style={[styles.artworkWrap, artworkAnimStyle]}>
-          {squareArtwork ? (
-            <Image
-              source={{ uri: squareArtwork }}
-              style={styles.squareArtwork}
-              resizeMode="cover"
-            />
-          ) : (
-            <ArtworkTile
-              artwork={currentTrack.artwork}
-              size={320}
-              borderRadius={12}
-              thumbnailUrl={currentTrack.thumbnailUrl}
-            />
-          )}
-        </Animated.View>
-
-        <View style={styles.trackMetaRow}>
-          <View style={styles.trackCopy}>
-            <Text numberOfLines={1} style={styles.trackTitle}>
-              {currentTrack.title}
-            </Text>
-            <Text numberOfLines={1} style={styles.trackArtist}>
-              {currentTrack.artist} · {currentTrack.genre}
-            </Text>
-          </View>
-          <Pressable
-            onPress={() => {
-              toggleLike(currentTrack.id);
-              if (currentTrack.source === 'youtube' && isApiConfigured()) {
-                tunelyApi.likeSong(currentTrack.id, isLiked ? 'INDIFFERENT' : 'LIKE').catch(() => {});
-              }
-            }}
-            hitSlop={12}
-            accessibilityRole="button"
-            accessibilityLabel={isLiked ? 'Unlike track' : 'Like track'}
-          >
-            <Ionicons
-              name={isLiked ? 'heart' : 'heart-outline'}
-              size={26}
-              color={isLiked ? colors.accent : colors.textSecondary}
-            />
-          </Pressable>
-        </View>
-
-        <View style={styles.progressSection}>
-          <Pressable
-            onLayout={handleBarLayout}
-            onPress={(event) => handleSeekPress(event.nativeEvent.locationX)}
-            style={styles.progressHitArea}
-            accessibilityRole="adjustable"
-            accessibilityLabel="Track progress"
-          >
-            <View style={styles.progressTrack}>
-              <View
-                style={[styles.progressFill, { width: `${progress * 100}%` }]}
+        <ScrollView
+          ref={scrollRef as never}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+        >
+          <Animated.View style={[styles.artworkWrap, artworkAnimStyle]}>
+            {squareArtwork ? (
+              <Image
+                source={{ uri: squareArtwork }}
+                style={{ width: artworkSize, height: artworkSize, borderRadius: 12, backgroundColor: '#111' }}
+                resizeMode="cover"
               />
-              <View
-                style={[
-                  styles.progressThumb,
-                  { left: `${progress * 100}%` },
-                ]}
-              />
+            ) : (
+              <ArtworkTile artwork={currentTrack.artwork} size={artworkSize} borderRadius={12} thumbnailUrl={currentTrack.thumbnailUrl} />
+            )}
+          </Animated.View>
+
+          <View style={styles.metaRow}>
+            <View style={styles.metaCopy}>
+              <Text numberOfLines={1} style={styles.title}>{currentTrack.title}</Text>
+              <Text numberOfLines={1} style={styles.artist}>{currentTrack.artist}</Text>
             </View>
-          </Pressable>
-          <View style={styles.timeRow}>
-            <Text style={styles.timeText}>{formatDuration(positionMs)}</Text>
-            <Text style={styles.timeText}>
-              {formatDuration(displayDurationMs)}
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.controlsRow}>
-          <Pressable
-            onPress={toggleShuffle}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Toggle shuffle"
-          >
-            <Ionicons
-              name="shuffle"
-              size={22}
-              color={shuffle ? colors.accent : colors.textMuted}
-            />
-          </Pressable>
-
-          <Pressable
-            onPress={skipPrevious}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Previous track"
-          >
-            <Ionicons name="play-skip-back" size={30} color={colors.textPrimary} />
-          </Pressable>
-
-          <Pressable
-            onPress={togglePlayPause}
-            style={({ pressed }) => [styles.playButton, pressed && styles.pressed]}
-            accessibilityRole="button"
-            accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
-          >
-            <Ionicons
-              name={isPlaying ? 'pause' : 'play'}
-              size={30}
-              color={colors.accentText}
-              style={!isPlaying ? styles.playIconOffset : undefined}
-            />
-          </Pressable>
-
-          <Pressable
-            onPress={skipNext}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Next track"
-          >
-            <Ionicons name="play-skip-forward" size={30} color={colors.textPrimary} />
-          </Pressable>
-
-          <Pressable
-            onPress={cycleRepeat}
-            hitSlop={10}
-            style={styles.repeatBtn}
-            accessibilityRole="button"
-            accessibilityLabel={`Repeat mode ${repeatMode}`}
-          >
-            <Ionicons
-              name="repeat"
-              size={22}
-              color={repeatMode !== 'off' ? colors.accent : colors.textMuted}
-            />
-            {repeatMode === 'one' ? (
-              <Text style={styles.repeatOneBadge}>1</Text>
-            ) : null}
-          </Pressable>
-        </View>
-
-        {currentTrack.source === 'youtube' ? (
-          <View style={styles.modeToggle}>
             <Pressable
-              onPress={() => setPlaybackMode('preview')}
-              style={[styles.modeBtn, playbackMode === 'preview' && styles.modeBtnActive]}
-              accessibilityRole="button"
-              accessibilityLabel="Play 30 second preview"
-            >
-              <Text style={[styles.modeText, playbackMode === 'preview' && styles.modeTextActive]}>
-                {previewStatus === 'loading' ? 'Loading preview…' : '30s Preview'}
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setPlaybackMode('youtube')}
-              style={[styles.modeBtn, playbackMode === 'youtube' && styles.modeBtnActive]}
-              accessibilityRole="button"
-              accessibilityLabel="Play full song video"
-            >
-              <Text style={[styles.modeText, playbackMode === 'youtube' && styles.modeTextActive]}>
-                Full song (video)
-              </Text>
-            </Pressable>
-          </View>
-        ) : null}
-
-        {currentTrack.source === 'youtube' && playbackMode === 'youtube' ? (
-          <YouTubeEmbedPlayer variant="expanded" />
-        ) : null}
-
-        {playbackError ? (
-          <View style={styles.errorNotice}>
-            <Ionicons name="alert-circle-outline" size={18} color={colors.warning} />
-            <Text style={styles.errorNoticeText}>{playbackError}</Text>
-            {currentTrack.source === 'youtube' ? (
-              <Pressable
-                onPress={() =>
-                  void Linking.openURL(
-                    `https://www.youtube.com/watch?v=${currentTrack.id}`,
-                  )
+              onPress={() => {
+                toggleLike(currentTrack.id);
+                if (currentTrack.source === 'youtube' && isApiConfigured()) {
+                  tunelyApi.likeSong(currentTrack.id, isLiked ? 'INDIFFERENT' : 'LIKE').catch(() => {});
                 }
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Open in YouTube"
-              >
-                <Text style={styles.errorAction}>Open in YouTube</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        ) : currentTrack.source === 'youtube' ? (
-          <View style={styles.queueNotice}>
-            <Ionicons name="logo-youtube" size={16} color={colors.danger} />
-            <Text style={styles.queueNoticeText}>
-              {playbackMode === 'preview'
-                ? '30-second preview via Apple Music. Tap Full song for the complete track.'
-                : 'Full song via the official YouTube player above.'}
-            </Text>
-            <Pressable
-              onPress={() =>
-                void Linking.openURL(
-                  `https://www.youtube.com/watch?v=${currentTrack.id}`,
-                )
-              }
-              hitSlop={8}
+              }}
+              hitSlop={12}
               accessibilityRole="button"
-              accessibilityLabel="Open in YouTube"
+              accessibilityLabel={isLiked ? 'Remove favourite' : 'Favourite'}
             >
-              <Text style={styles.errorAction}>Open in YouTube</Text>
+              <Ionicons name={isLiked ? 'star' : 'star-outline'} size={27} color="#fff" />
+            </Pressable>
+            <Pressable
+              onPress={() => setShowMenu((v) => !v)}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel="More options"
+            >
+              <Ionicons name="ellipsis-horizontal" size={24} color="#fff" />
             </Pressable>
           </View>
-        ) : null}
 
-        {queue.length > 0 ? (
-          <View style={styles.queueSection}>
-            <Text style={styles.queueHeading}>Up Next ({queue.length})</Text>
-            {queue.map((track, index) => (
-              <TrackRow
-                key={track.id}
-                track={track}
-                index={index}
-                contextQueue={queue}
-                showIndex
-                openPlayer={false}
-              />
-            ))}
+          {showMenu ? (
+            <View style={styles.menuRow}>
+              <Pressable onPress={toggleShuffle} style={styles.menuItem} accessibilityRole="button" accessibilityLabel="Toggle shuffle">
+                <Ionicons name="shuffle" size={18} color={shuffle ? colors.accent : '#fff'} />
+                <Text style={styles.menuText}>Shuffle{shuffle ? ' on' : ''}</Text>
+              </Pressable>
+              <Pressable onPress={cycleRepeat} style={styles.menuItem} accessibilityRole="button" accessibilityLabel="Cycle repeat">
+                <Ionicons name="repeat" size={18} color={repeatMode !== 'off' ? colors.accent : '#fff'} />
+                <Text style={styles.menuText}>Repeat {repeatMode}</Text>
+              </Pressable>
+              {currentTrack.source === 'youtube' ? (
+                <Pressable
+                  onPress={() => void Linking.openURL(`https://www.youtube.com/watch?v=${currentTrack.id}`)}
+                  style={styles.menuItem}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open in YouTube"
+                >
+                  <Ionicons name="logo-youtube" size={18} color="#fff" />
+                  <Text style={styles.menuText}>YouTube</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+
+          <View style={styles.progressSection}>
+            <Pressable
+              onLayout={onBarLayout}
+              onPress={(e) => onSeek(e.nativeEvent.locationX)}
+              style={styles.progressHit}
+              accessibilityRole="adjustable"
+              accessibilityLabel="Track progress"
+            >
+              <View style={styles.progressTrack}>
+                <View style={[styles.progressFill, { width: `${progress * 100}%` }]} />
+              </View>
+            </Pressable>
+            <View style={styles.timeRow}>
+              <Text style={styles.timeText}>{formatDuration(positionMs)}</Text>
+              <Text style={styles.timeText}>-{formatDuration(remainingMs)}</Text>
+            </View>
           </View>
-        ) : null}
-      </ScrollView>
-    </SafeAreaView>
+
+          <View style={styles.controlsRow}>
+            <Pressable onPress={skipPrevious} hitSlop={14} accessibilityRole="button" accessibilityLabel="Previous track">
+              <Ionicons name="play-back" size={46} color="#fff" />
+            </Pressable>
+            <Pressable
+              onPress={togglePlayPause}
+              hitSlop={14}
+              accessibilityRole="button"
+              accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
+            >
+              <Ionicons name={isPlaying ? 'pause' : 'play'} size={68} color="#fff" />
+            </Pressable>
+            <Pressable onPress={skipNext} hitSlop={14} accessibilityRole="button" accessibilityLabel="Next track">
+              <Ionicons name="play-forward" size={46} color="#fff" />
+            </Pressable>
+          </View>
+
+          <View style={styles.volumeRow}>
+            <Ionicons name="volume-low" size={18} color="rgba(255,255,255,0.75)" />
+            <Pressable
+              onLayout={onVolumeLayout}
+              onPress={(e) => onVolume(e.nativeEvent.locationX)}
+              style={styles.volumeHit}
+              accessibilityRole="adjustable"
+              accessibilityLabel="Volume"
+            >
+              <View style={styles.volumeTrack}>
+                <View style={[styles.volumeFill, { width: `${volume * 100}%` }]} />
+              </View>
+            </Pressable>
+            <Ionicons name="volume-high" size={20} color="rgba(255,255,255,0.75)" />
+          </View>
+
+          <View style={styles.bottomRow}>
+            <Pressable
+              onPress={() => setShowLyricsNote((v) => !v)}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel="Lyrics"
+            >
+              <Ionicons name="chatbubble-ellipses-outline" size={26} color="rgba(255,255,255,0.85)" />
+            </Pressable>
+            <Pressable
+              onPress={toggleFullSong}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel={playbackMode === 'youtube' ? 'Back to preview' : 'Play full song'}
+            >
+              <Ionicons
+                name="radio-outline"
+                size={28}
+                color={playbackMode === 'youtube' ? colors.accent : 'rgba(255,255,255,0.85)'}
+              />
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setShowQueue((v) => !v);
+                setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 250);
+              }}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel="Up next queue"
+            >
+              <Ionicons name="list" size={28} color={showQueue ? colors.accent : 'rgba(255,255,255,0.85)'} />
+            </Pressable>
+          </View>
+
+          {showLyricsNote ? (
+            <Text style={styles.noteText}>Lyrics aren’t available for this track yet.</Text>
+          ) : null}
+
+          {currentTrack.source === 'youtube' ? (
+            <Text style={styles.noteText}>
+              {playbackMode === 'preview'
+                ? previewStatus === 'loading'
+                  ? 'Loading 30-second preview…'
+                  : '30-second preview via Apple Music · tap the middle icon for the full song'
+                : 'Full song via the official YouTube player below'}
+            </Text>
+          ) : null}
+
+          {playbackError ? (
+            <View style={styles.errorNotice}>
+              <Ionicons name="alert-circle-outline" size={18} color={colors.warning} />
+              <Text style={styles.errorText}>{playbackError}</Text>
+              {currentTrack.source === 'youtube' ? (
+                <Pressable
+                  onPress={() => void Linking.openURL(`https://www.youtube.com/watch?v=${currentTrack.id}`)}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open in YouTube"
+                >
+                  <Text style={styles.errorAction}>Open in YouTube</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+
+          {currentTrack.source === 'youtube' && playbackMode === 'youtube' ? (
+            <YouTubeEmbedPlayer variant="expanded" />
+          ) : null}
+
+          {showQueue && queue.length > 0 ? (
+            <View style={styles.queueSection}>
+              <Text style={styles.queueHeading}>Up Next ({queue.length})</Text>
+              {queue.map((track, index) => (
+                <TrackRow key={track.id} track={track} index={index} contextQueue={queue} showIndex openPlayer={false} />
+              ))}
+            </View>
+          ) : null}
+        </ScrollView>
+      </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: colors.bg,
-  },
-  ambientGlow: {
-    position: 'absolute',
-    width: 360,
-    height: 360,
-    borderRadius: 180,
-    top: -120,
-    alignSelf: 'center',
-    opacity: 0.22,
-  },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-  },
-  closeBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerCenter: {
-    flex: 1,
-    alignItems: 'center',
-    paddingHorizontal: spacing.sm,
-  },
-  playingFrom: {
-    ...typography.micro,
-    color: colors.textMuted,
-    letterSpacing: 1.2,
-  },
-  albumLabel: {
-    ...typography.caption,
-    color: colors.textPrimary,
-    fontWeight: '600',
-  },
-  topSpacer: {
-    width: 38,
-  },
-  scrollContent: {
-    paddingBottom: spacing.xxxl,
-  },
-  squareArtwork: {
-    width: 320,
-    height: 320,
-    borderRadius: 12,
-    backgroundColor: '#000',
-  },
-  modeToggle: {
-    flexDirection: 'row',
-    marginHorizontal: spacing.xl,
-    marginTop: spacing.xl,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderRadius: 999,
-    padding: 4,
-    gap: 4,
-  },
-  modeBtn: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: spacing.sm,
-    borderRadius: 999,
-  },
-  modeBtnActive: { backgroundColor: colors.accent },
-  modeText: { ...typography.caption, color: colors.textSecondary, fontWeight: '700' },
-  modeTextActive: { color: colors.accentText },
-  errorNotice: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginHorizontal: spacing.xl,
-    marginTop: spacing.xl,
-    padding: spacing.md,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 181, 71, 0.35)',
-    backgroundColor: 'rgba(255, 181, 71, 0.08)',
-  },
-  errorNoticeText: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    flex: 1,
-    lineHeight: 17,
-  },
-  errorAction: { ...typography.caption, color: colors.accent, fontWeight: '700' },
+  root: { flex: 1, backgroundColor: '#1A1512' },
+  bgImage: { ...StyleSheet.absoluteFill, opacity: 0.85 },
+  bgTint: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(20,16,14,0.72)' },
+  safeArea: { flex: 1 },
+  grabWrap: { alignItems: 'center', paddingTop: spacing.sm, paddingBottom: spacing.md },
+  grabHandle: { width: 40, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.45)' },
+  scrollContent: { paddingBottom: spacing.xxxl },
   artworkWrap: {
     alignItems: 'center',
-    marginTop: spacing.lg,
-    marginBottom: spacing.xxl,
+    marginTop: spacing.xl,
+    marginBottom: 44,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 18 },
-    shadowOpacity: 0.45,
-    shadowRadius: 28,
-    elevation: 14,
+    shadowOffset: { width: 0, height: 22 },
+    shadowOpacity: 0.55,
+    shadowRadius: 32,
+    elevation: 16,
   },
-  trackMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.xl,
-    gap: spacing.md,
+  metaRow: {
+    flexDirection: 'row', alignItems: 'center',
+    paddingHorizontal: spacing.xxl, gap: spacing.lg,
   },
-  trackCopy: {
-    flex: 1,
-    gap: 3,
+  metaCopy: { flex: 1, gap: 1 },
+  title: { fontSize: 24, lineHeight: 30, fontWeight: '700', letterSpacing: -0.4, color: '#fff' },
+  artist: { fontSize: 21, lineHeight: 27, color: 'rgba(255,255,255,0.62)' },
+  menuRow: {
+    flexDirection: 'row', gap: spacing.sm,
+    paddingHorizontal: spacing.xxl, marginTop: spacing.md, flexWrap: 'wrap',
   },
-  trackTitle: {
-    ...typography.hero,
-    fontSize: 25,
-    lineHeight: 30,
-    color: colors.textPrimary,
+  menuItem: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 999,
+    paddingHorizontal: spacing.md, paddingVertical: spacing.sm,
   },
-  trackArtist: {
-    ...typography.body,
-    color: colors.textSecondary,
-  },
-  progressSection: {
-    paddingHorizontal: spacing.xl,
-    marginTop: spacing.xl,
-  },
-  progressHitArea: {
-    paddingVertical: spacing.md,
-  },
+  menuText: { ...typography.caption, color: '#fff', fontWeight: '600' },
+  progressSection: { paddingHorizontal: spacing.xxl, marginTop: spacing.xl },
+  progressHit: { paddingVertical: spacing.sm },
   progressTrack: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
-    justifyContent: 'center',
+    height: 5, borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.25)', overflow: 'hidden',
   },
-  progressFill: {
-    height: '100%',
-    borderRadius: 2,
-    backgroundColor: colors.accent,
-  },
-  progressThumb: {
-    position: 'absolute',
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: '#FFFFFF',
-    marginLeft: -6,
-  },
-  timeRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: -2,
-  },
-  timeText: {
-    ...typography.caption,
-    color: colors.textMuted,
-    fontVariant: ['tabular-nums'],
-  },
+  progressFill: { height: '100%', borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.9)' },
+  timeRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 },
+  timeText: { fontSize: 12, color: 'rgba(255,255,255,0.55)', fontVariant: ['tabular-nums'] },
   controlsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.xxxl,
-    marginTop: spacing.lg,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 56, marginTop: spacing.xl,
   },
-  playButton: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
+  volumeRow: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.md,
+    paddingHorizontal: spacing.xxl, marginTop: 40,
   },
-  playIconOffset: {
-    marginLeft: 3,
+  volumeHit: { flex: 1, paddingVertical: spacing.sm },
+  volumeTrack: {
+    height: 5, borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.25)', overflow: 'hidden',
   },
-  repeatBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
+  volumeFill: { height: '100%', borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.9)' },
+  bottomRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 64, marginTop: 36,
   },
-  repeatOneBadge: {
-    position: 'absolute',
-    top: -4,
-    right: -6,
-    fontSize: 9,
-    fontWeight: '800',
-    color: colors.accent,
+  noteText: {
+    ...typography.micro, color: 'rgba(255,255,255,0.5)',
+    textAlign: 'center', paddingHorizontal: spacing.xxl, marginTop: spacing.lg,
   },
-  queueNotice: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: spacing.xl,
-    marginTop: spacing.xl,
+  errorNotice: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+    marginHorizontal: spacing.xxl, marginTop: spacing.lg, padding: spacing.md,
+    borderRadius: 16, backgroundColor: 'rgba(255,159,10,0.12)',
   },
-  queueNoticeText: {
-    ...typography.micro,
-    color: colors.textMuted,
-    textAlign: 'center',
-  },
-  queueSection: {
-    marginTop: spacing.xxl,
-    gap: spacing.xs,
-  },
+  errorText: { ...typography.caption, color: 'rgba(255,255,255,0.85)', flex: 1, lineHeight: 17 },
+  errorAction: { ...typography.caption, color: colors.accent, fontWeight: '700' },
+  queueSection: { marginTop: spacing.xxl, gap: spacing.xs },
   queueHeading: {
-    ...typography.section,
-    color: colors.textPrimary,
-    paddingHorizontal: spacing.lg,
-    marginBottom: spacing.xs,
-  },
-  pressed: {
-    opacity: 0.84,
-    transform: [{ scale: 0.97 }],
+    ...typography.section, color: '#fff',
+    paddingHorizontal: spacing.xl, marginBottom: spacing.xs,
   },
 });

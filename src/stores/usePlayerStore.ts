@@ -19,6 +19,8 @@ interface PlayerState {
   previewStatus: 'idle' | 'loading' | 'ready' | 'unavailable';
   previewArtworkUrl: string | null;
   previewDurationMs: number;
+  volume: number;
+  setVolume: (volume: number) => void;
   setPlaybackMode: (mode: 'preview' | 'youtube') => void;
   setPreviewState: (status: PlayerState['previewStatus'], artworkUrl: string | null) => void;
   playTrack: (track: Track, contextQueue?: Track[]) => void;
@@ -73,6 +75,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   previewStatus: 'idle',
   previewArtworkUrl: null,
   previewDurationMs: 30000,
+  volume: 0.8,
+  setVolume: (volume) => set({ volume: Math.min(1, Math.max(0, volume)) }),
 
   playTrack: (track, contextQueue) => {
     const baseQueue = contextQueue && contextQueue.length > 0 ? contextQueue : get().queue;

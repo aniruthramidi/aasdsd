@@ -239,7 +239,7 @@ function ResultRow({ result, onPress }: { result: ApiSearchResult; onPress: () =
           style={[styles.resultThumb, result.type === 'artist' && styles.resultThumbRound]} />
       ) : (
         <ArtworkTile
-          artwork={{ primary: '#163A3E', secondary: '#2EE59D', glow: '#536DFE', icon }}
+          artwork={{ primary: '#163A3E', secondary: '#0A84FF', glow: '#536DFE', icon }}
           size={48} borderRadius={result.type === 'artist' ? 24 : 10} showRing={false} />
       )}
       <View style={styles.resultMeta}>
@@ -274,7 +274,7 @@ const styles = StyleSheet.create({
     ...typography.caption, color: colors.textMuted,
     paddingHorizontal: spacing.lg, paddingBottom: spacing.sm,
   },
-  listContent: { paddingBottom: 112 },
+  listContent: { paddingBottom: 190 },
   resultRow: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.md,
     paddingHorizontal: spacing.lg, paddingVertical: spacing.sm + 2,

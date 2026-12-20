@@ -24,7 +24,7 @@ export function AlbumCard({ album, width = 152, onPress }: AlbumCardProps) {
         />
       ) : (
         <ArtworkTile
-          artwork={{ primary: '#163A3E', secondary: '#2EE59D', glow: '#536DFE', icon: 'disc' }}
+          artwork={{ primary: '#163A3E', secondary: '#0A84FF', glow: '#536DFE', icon: 'disc' }}
           size={width}
           borderRadius={radii.lg}
         />

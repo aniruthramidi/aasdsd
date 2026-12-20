@@ -141,7 +141,7 @@ export default function ProfileScreen() {
         <View style={styles.profileCard}>
           <View style={styles.avatar}><Text style={styles.avatarText}>{initials}</Text></View>
           <View style={styles.profileMeta}>
-            <Text style={styles.displayName}>{user?.displayName ?? 'Tunely Listener'}</Text>
+            <Text style={styles.displayName}>{user?.displayName ?? 'Aniruth Reddy'}</Text>
             <Text style={styles.handle}>{user?.handle ?? 'Link YouTube in Profile'}</Text>
             <View style={styles.badge}>
               <View style={[styles.badgeDot,
@@ -266,7 +266,7 @@ function StatCard({ label, value }: { label: string; value: string }) {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.bg },
-  content: { paddingBottom: 120, gap: spacing.lg },
+  content: { paddingBottom: 190, gap: spacing.lg },
   profileCard: {
     marginHorizontal: spacing.lg, backgroundColor: colors.surface,
     borderRadius: radii.xl, padding: spacing.lg, flexDirection: 'row',

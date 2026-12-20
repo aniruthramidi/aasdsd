@@ -246,7 +246,7 @@ function AlbumRow({ album, onPress }: { album: Album; onPress: () => void }) {
       style={({ pressed }) => [styles.playlistRow, pressed && styles.rowPressed]}
       accessibilityRole="button" accessibilityLabel={`Open album ${album.title}`}>
       <ArtworkTile
-        artwork={{ primary: '#163A3E', secondary: '#2EE59D', glow: '#536DFE', icon: 'disc' }}
+        artwork={{ primary: '#163A3E', secondary: '#0A84FF', glow: '#536DFE', icon: 'disc' }}
         size={58} borderRadius={12} showRing={false} thumbnailUrl={album.thumbnailUrl} />
       <View style={styles.playlistMeta}>
         <Text numberOfLines={1} style={styles.playlistTitle}>{album.title}</Text>
@@ -302,7 +302,7 @@ const styles = StyleSheet.create({
   },
   noticeText: { ...typography.caption, color: colors.textSecondary, flex: 1, lineHeight: 17 },
   noticeAction: { ...typography.caption, color: colors.accent, fontWeight: '700' },
-  listContent: { paddingBottom: 112 },
+  listContent: { paddingBottom: 190 },
   albumsHint: {
     ...typography.caption, color: colors.textMuted,
     paddingHorizontal: spacing.lg, paddingBottom: spacing.sm,

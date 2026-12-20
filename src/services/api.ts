@@ -64,7 +64,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 }
 
-const FALLBACK_ARTWORK = { primary: '#163A3E', secondary: '#2EE59D', glow: '#536DFE', icon: 'musical-notes' as const };
+const FALLBACK_ARTWORK = { primary: '#163A3E', secondary: '#0A84FF', glow: '#536DFE', icon: 'musical-notes' as const };
 
 export function apiSongToTrack(song: ApiSong): Track {
   return {

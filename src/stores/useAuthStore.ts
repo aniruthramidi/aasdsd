@@ -11,7 +11,7 @@ const STORAGE_KEYS = {
 
 const OAUTH_FALLBACK_USER: UserProfile = {
   id: 'oauth-user',
-  displayName: 'Tunely Listener',
+  displayName: 'Aniruth Reddy',
   handle: '@connected',
   planLabel: 'OAuth Connected',
 };

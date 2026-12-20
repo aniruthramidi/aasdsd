@@ -118,7 +118,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
   },
   rowActive: {
-    backgroundColor: 'rgba(46, 229, 157, 0.06)',
+    backgroundColor: 'rgba(255,255,255,0.07)',
   },
   rowPressed: {
     backgroundColor: colors.surfacePressed,

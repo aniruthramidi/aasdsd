@@ -17,6 +17,7 @@ export function PreviewAudioPlayer() {
   const playbackNonce = usePlayerStore((s) => s.playbackNonce);
   const seekNonce = usePlayerStore((s) => s.seekNonce);
   const seekTargetMs = usePlayerStore((s) => s.seekTargetMs);
+  const volume = usePlayerStore((s) => s.volume);
   const loadedForRef = useRef<string>('');
 
   useEffect(() => {
@@ -26,7 +27,7 @@ export function PreviewAudioPlayer() {
       interruptionMode: 'doNotMix',
     }).catch(() => {});
     // eslint-disable-next-line react-hooks/immutability
-    player.volume = 1;
+    player.volume = usePlayerStore.getState().volume;
   }, [player]);
 
   // Load preview for each new track in preview mode.
@@ -55,7 +56,7 @@ export function PreviewAudioPlayer() {
       }
       s.setPreviewState('ready', preview.artworkUrl);
       player.replace({ uri: preview.previewUrl });
-      player.volume = 1;
+      player.volume = usePlayerStore.getState().volume;
       if (usePlayerStore.getState().isPlaying) player.play();
     });
     return () => {
@@ -69,13 +70,19 @@ export function PreviewAudioPlayer() {
     if (playbackMode !== 'preview' || !currentTrack) return;
     if (isPlaying) {
       // eslint-disable-next-line react-hooks/immutability
-      player.volume = 1;
+      player.volume = usePlayerStore.getState().volume;
       player.play();
     } else {
       player.pause();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPlaying, playbackMode, status.isLoaded]);
+
+  // Volume slider (player screen).
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/immutability
+    player.volume = volume;
+  }, [player, volume]);
 
   // Seek sync (preview timeline).
   useEffect(() => {

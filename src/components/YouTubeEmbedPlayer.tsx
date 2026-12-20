@@ -44,7 +44,7 @@ function onYouTubeIframeAPIReady(){
       onReady:function(e){ post({type:'ready'}); unmutePlay(e.target); startTimer(); },
       onStateChange:function(e){
         post({type:'state',state:e.data});
-        if(e.data===1){ try{ e.target.unMute(); e.target.setVolume(100); }catch(err){} }
+        if(e.data===1){ try{ e.target.unMute(); }catch(err){} }
       },
       onError:function(e){ post({type:'error',code:e.data}); }
     }
@@ -63,6 +63,7 @@ window.__tunelyCmd=function(cmd,arg){
   if(cmd==='play') unmutePlay(player);
   else if(cmd==='pause') player.pauseVideo();
   else if(cmd==='seek') player.seekTo(arg,true);
+  else if(cmd==='volume'){ try{ if(arg>0) player.unMute(); player.setVolume(arg); }catch(e){} }
 };
 </script></body></html>`;
 }
@@ -84,6 +85,7 @@ export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }
   const playbackNonce = usePlayerStore((s) => s.playbackNonce);
   const seekNonce = usePlayerStore((s) => s.seekNonce);
   const seekTargetMs = usePlayerStore((s) => s.seekTargetMs);
+  const volume = usePlayerStore((s) => s.volume);
   const playbackError = usePlayerStore((s) => s.playbackError);
   const setPlayingFromEmbed = usePlayerStore((s) => s.setPlayingFromEmbed);
   const setPositionFromEmbed = usePlayerStore((s) => s.setPositionFromEmbed);
@@ -119,6 +121,11 @@ export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }
     if (!videoId || !readyRef.current) return;
     inject(isPlaying ? 'play' : 'pause');
   }, [isPlaying, videoId]);
+
+  useEffect(() => {
+    if (!readyRef.current) return;
+    inject('volume', Math.round(volume * 100));
+  }, [volume]);
 
   useEffect(() => {
     if (seekNonce === 0 || !readyRef.current) return;

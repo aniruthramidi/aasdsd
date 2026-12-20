@@ -1,26 +1,27 @@
 export const colors = {
-  bg: '#090A0F',
-  surface: '#12141D',
-  surfaceElevated: '#191C28',
-  surfacePressed: '#222638',
-  border: '#24293B',
-  borderSubtle: 'rgba(255, 255, 255, 0.06)',
+  bg: '#000000',
+  surface: '#1C1C1E',
+  surfaceElevated: '#2C2C2E',
+  surfacePressed: '#3A3A3C',
+  border: '#38383A',
+  borderSubtle: 'rgba(255, 255, 255, 0.10)',
 
-  textPrimary: '#F4F6FB',
-  textSecondary: '#A3AABF',
-  textMuted: '#6E768E',
+  textPrimary: '#FFFFFF',
+  textSecondary: 'rgba(235, 235, 245, 0.65)',
+  textMuted: 'rgba(235, 235, 245, 0.45)',
 
-  accent: '#2EE59D',
-  accentMuted: 'rgba(46, 229, 157, 0.14)',
-  accentText: '#061A12',
-  secondary: '#7C6CFF',
-  secondaryMuted: 'rgba(124, 108, 255, 0.16)',
-  danger: '#FF5E7E',
-  warning: '#FFB547',
+  // Apple-style: white primary actions, system blue accent (no green).
+  accent: '#0A84FF',
+  accentMuted: 'rgba(10, 132, 255, 0.16)',
+  accentText: '#FFFFFF',
+  secondary: '#BF5AF2',
+  secondaryMuted: 'rgba(191, 90, 242, 0.16)',
+  danger: '#FF453A',
+  warning: '#FF9F0A',
 
-  tabBar: 'rgba(12, 14, 21, 0.96)',
-  miniPlayer: '#181B28',
-  overlay: 'rgba(4, 5, 10, 0.72)',
+  tabBar: 'rgba(28, 28, 30, 0.92)',
+  miniPlayer: 'rgba(44, 44, 46, 0.95)',
+  overlay: 'rgba(0, 0, 0, 0.72)',
 } as const;
 
 export const spacing = {
@@ -43,10 +44,10 @@ export const radii = {
 
 export const typography = {
   hero: {
-    fontSize: 30,
-    lineHeight: 36,
-    fontWeight: '700' as const,
-    letterSpacing: -0.6,
+    fontSize: 34,
+    lineHeight: 40,
+    fontWeight: '800' as const,
+    letterSpacing: -0.8,
   },
   title: {
     fontSize: 22,
@@ -55,10 +56,10 @@ export const typography = {
     letterSpacing: -0.4,
   },
   section: {
-    fontSize: 18,
-    lineHeight: 24,
+    fontSize: 21,
+    lineHeight: 26,
     fontWeight: '700' as const,
-    letterSpacing: -0.2,
+    letterSpacing: -0.3,
   },
   subtitle: {
     fontSize: 15,
