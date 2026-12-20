@@ -8,7 +8,7 @@ import { ArtworkTile } from '@/components/ArtworkTile';
 import { EmptyState } from '@/components/EmptyState';
 import { SkeletonRows } from '@/components/Skeleton';
 import { TrackRow } from '@/components/TrackRow';
-import { tunelyApi } from '@/services/api';
+import { tunelyApi, type MusicBrainzEnrichment } from '@/services/api';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
@@ -23,6 +23,10 @@ export default function AlbumDetailScreen() {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [musicBrainzResult, setMusicBrainzResult] = useState<{
+    key: string;
+    data: MusicBrainzEnrichment;
+  } | null>(null);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -41,6 +45,51 @@ export default function AlbumDetailScreen() {
     const t = setTimeout(() => void load(), 0);
     return () => clearTimeout(t);
   }, [load]);
+
+  // Best-effort MusicBrainz enrichment under the hero meta; any
+  // failure / no match simply renders nothing extra.
+  const albumTitle = album?.title;
+  const albumArtist = album?.artist;
+  useEffect(() => {
+    if (!albumTitle) return;
+    let cancelled = false;
+    tunelyApi
+      .musicbrainzEnrich({ artist: albumArtist, album: albumTitle })
+      .then((data) => {
+        if (!cancelled && (data.artist || data.release || data.recording)) {
+          setMusicBrainzResult({ key: albumTitle, data });
+        }
+      })
+      .catch(() => { /* best-effort */ });
+    return () => {
+      cancelled = true;
+    };
+  }, [albumTitle, albumArtist]);
+
+  const musicBrainz = musicBrainzResult && musicBrainzResult.key === albumTitle
+    ? musicBrainzResult.data
+    : null;
+  const mbRelease = musicBrainz?.release ?? null;
+  const mbArtist = musicBrainz?.artist ?? null;
+  const mbMeta = [
+    mbRelease?.date ?? musicBrainz?.recording?.firstReleaseDate ?? null,
+    mbRelease?.country ?? mbArtist?.country ?? null,
+    [mbRelease?.primaryType, ...(mbRelease?.secondaryTypes ?? [])]
+      .filter(Boolean)
+      .join(' · ') || null,
+    mbArtist?.type ?? null,
+  ].filter(Boolean).join(' · ');
+  const mbChips = musicBrainz
+    ? [
+        ...(mbRelease?.genres ?? []),
+        ...(mbArtist?.genres ?? []),
+        ...(mbRelease?.tags ?? []),
+        ...(mbArtist?.tags ?? []),
+      ].filter(
+        (chip, index, all) =>
+          all.findIndex((v) => v.toLowerCase() === chip.toLowerCase()) === index,
+      ).slice(0, 8)
+    : [];
 
   const loading = !album && !error;
 
@@ -96,6 +145,33 @@ export default function AlbumDetailScreen() {
                   {album.year ? ` · ${album.year}` : ''} · {tracks.length} tracks
                 </Text>
               </View>
+              {musicBrainz && (mbMeta || mbChips.length > 0 || mbArtist?.verified) ? (
+                <View style={styles.mbSection}>
+                  {mbMeta || mbArtist?.verified ? (
+                    <View style={styles.mbMetaRow}>
+                      {mbMeta ? <Text style={styles.mbMeta}>{mbMeta}</Text> : null}
+                      {mbArtist?.verified ? (
+                        <Ionicons
+                          name="checkmark-circle"
+                          size={16}
+                          color={colors.accent}
+                          accessibilityLabel="Verified artist"
+                        />
+                      ) : null}
+                    </View>
+                  ) : null}
+                  {mbChips.length > 0 ? (
+                    <View style={styles.mbChips}>
+                      {mbChips.map((chip) => (
+                        <View key={chip} style={styles.mbChip}>
+                          <Text style={styles.mbChipText}>{chip}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                  <Text style={styles.mbSource}>MusicBrainz</Text>
+                </View>
+              ) : null}
               {tracks.length > 0 ? (
                 <Pressable
                   onPress={() => { playTrack(tracks[0], tracks); router.push('/player'); }}
@@ -178,6 +254,19 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   meta: { ...typography.body, color: colors.textSecondary, textAlign: 'center' },
+  mbSection: { alignItems: 'center', gap: spacing.sm },
+  mbMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  mbMeta: { ...typography.caption, color: colors.textSecondary, textAlign: 'center' },
+  mbChips: {
+    flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.sm,
+  },
+  mbChip: {
+    borderRadius: radii.pill, paddingHorizontal: spacing.md, paddingVertical: 5,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1, borderColor: colors.borderSubtle,
+  },
+  mbChipText: { ...typography.caption, color: colors.textPrimary, fontWeight: '600' },
+  mbSource: { ...typography.micro, color: colors.textMuted },
   playAll: {
     flexDirection: 'row',
     alignItems: 'center',

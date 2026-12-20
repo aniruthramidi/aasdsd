@@ -100,6 +100,13 @@ function RootNavigator() {
           }}
         />
         <Stack.Screen
+          name="create-ai-song"
+          options={{
+            animation: 'slide_from_right',
+            contentStyle: { backgroundColor: colors.bg },
+          }}
+        />
+        <Stack.Screen
           name="player"
           options={{
             presentation: 'modal',

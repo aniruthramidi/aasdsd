@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Image,
   LayoutChangeEvent,
   Linking,
@@ -18,15 +19,18 @@ import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-na
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArtworkTile } from '@/components/ArtworkTile';
 import { EmptyState } from '@/components/EmptyState';
-import { LyricsView } from '@/components/LyricsView';
-import { useLyrics } from '@/hooks/useLyrics';
 import { TrackRow } from '@/components/TrackRow';
 import { YouTubeEmbedPlayer } from '@/components/YouTubeEmbedPlayer';
+import { tunelyApi, type MusicBrainzEnrichment } from '@/services/api';
 import { highResArtwork } from '@/services/preview';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { colors, spacing, typography } from '@/theme/tokens';
 import { formatDuration } from '@/utils/format';
+
+// MusicBrainz enrichment per track id (null = looked up, no data / failed,
+// so we never refetch or show an error for it).
+const musicBrainzCache = new Map<string, MusicBrainzEnrichment | null>();
 
 export default function PlayerModal() {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
@@ -58,8 +62,6 @@ export default function PlayerModal() {
   const [barWidth, setBarWidth] = useState(0);
   const [showQueue, setShowQueue] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
-  const [showLyrics, setShowLyrics] = useState(false);
-  const lyricsYRef = useRef(0);
   // Width in a ref (not state) so the responder never reads a stale 0, and
   // the track/fill/thumb are pointerEvents="none" so locationX is always
   // relative to the full-width hit area: tap anywhere sets the volume.
@@ -101,9 +103,39 @@ export default function PlayerModal() {
     scrollTo: (o: { y: number; animated?: boolean }) => void;
   } | null>(null);
 
-  // Fetch lyrics when the lyrics view is opened (and on track change
-  // while it stays open), sharing the cache with the Lyrics tab.
-  const lyrics = useLyrics(currentTrack, positionMs, showLyrics);
+  // MusicBrainz enrichment for the current track, cached per track id.
+  // Best-effort only: failure / no match renders nothing. State is only
+  // set from the fetch callbacks; loading/cached values are derived.
+  const [musicBrainzResult, setMusicBrainzResult] = useState<{
+    trackId: string;
+    data: MusicBrainzEnrichment | null;
+  } | null>(null);
+  const trackId = currentTrack?.id;
+  const trackTitle = currentTrack?.title;
+  const trackArtist = currentTrack?.artist;
+  const trackAlbum = currentTrack?.album;
+  const trackSource = currentTrack?.source;
+  useEffect(() => {
+    if (!trackId || !trackTitle || trackSource === 'generated') return;
+    if (musicBrainzCache.has(trackId)) return;
+    let cancelled = false;
+    tunelyApi
+      .musicbrainzEnrich({ artist: trackArtist, album: trackAlbum, track: trackTitle })
+      .then((data) => {
+        const hasData = Boolean(data.artist || data.release || data.recording);
+        musicBrainzCache.set(trackId, hasData ? data : null);
+        if (!cancelled) {
+          setMusicBrainzResult({ trackId, data: hasData ? data : null });
+        }
+      })
+      .catch(() => {
+        musicBrainzCache.set(trackId, null);
+        if (!cancelled) setMusicBrainzResult({ trackId, data: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [trackId, trackTitle, trackArtist, trackAlbum, trackSource]);
 
   useFocusEffect(
     useCallback(() => {
@@ -148,16 +180,44 @@ export default function PlayerModal() {
   };
   const onVolumeLayout = (e: LayoutChangeEvent) => { volumeWidthRef.current = e.nativeEvent.layout.width; };
 
-  const toggleLyrics = () => {
-    const next = !showLyrics;
-    setShowLyrics(next);
-    if (next) {
-      setTimeout(
-        () => scrollRef.current?.scrollTo({ y: Math.max(0, lyricsYRef.current - 24), animated: true }),
-        350,
-      );
-    }
-  };
+  const mbCached = musicBrainzCache.has(currentTrack.id)
+    ? musicBrainzCache.get(currentTrack.id) ?? null
+    : undefined;
+  const mbData = mbCached !== undefined
+    ? mbCached
+    : musicBrainzResult?.trackId === currentTrack.id
+      ? musicBrainzResult.data
+      : null;
+  const mbLoading = currentTrack.source !== 'generated'
+    && mbCached === undefined
+    && musicBrainzResult?.trackId !== currentTrack.id;
+  const mbReleaseDate = mbData?.recording?.firstReleaseDate ?? mbData?.release?.date ?? null;
+  const mbAlbum = mbData?.release?.title ?? null;
+  const mbArtistLine = mbData?.artist
+    ? [mbData.artist.name ?? currentTrack.artist, mbData.artist.country, mbData.artist.type]
+        .filter(Boolean)
+        .join(' · ')
+    : null;
+  const mbChips = mbData
+    ? [
+        ...(mbData.recording?.genres ?? []),
+        ...(mbData.release?.genres ?? []),
+        ...(mbData.artist?.genres ?? []),
+        ...(mbData.recording?.tags ?? []),
+        ...(mbData.release?.tags ?? []),
+        ...(mbData.artist?.tags ?? []),
+      ].filter(
+        (chip, index, all) =>
+          all.findIndex((v) => v.toLowerCase() === chip.toLowerCase()) === index,
+      ).slice(0, 10)
+    : [];
+  const mbDisambiguation =
+    mbData?.artist?.disambiguation ?? mbData?.release?.disambiguation ?? null;
+  const mbCredits = mbData?.recording?.credits ?? [];
+  const mbHasInfo = Boolean(
+    mbData && (mbReleaseDate || mbAlbum || mbArtistLine || mbChips.length > 0
+      || mbDisambiguation || mbCredits.length > 0),
+  );
 
   return (
     <View style={styles.root}>
@@ -343,6 +403,20 @@ export default function PlayerModal() {
             </>
           ) : null}
 
+          {currentTrack.source === 'generated' ? (
+            <>
+              <Text style={styles.noteText}>
+                AI-generated song · full audio{currentTrack.tags ? ` · ${currentTrack.tags}` : ''}
+              </Text>
+              {currentTrack.lyrics ? (
+                <View style={styles.mbSection}>
+                  <Text style={styles.mbHeading}>Lyrics</Text>
+                  <Text style={styles.mbText}>{currentTrack.lyrics}</Text>
+                </View>
+              ) : null}
+            </>
+          ) : null}
+
           {playbackError ? (
             <View style={styles.errorNotice}>
               <Ionicons name="alert-circle-outline" size={18} color={colors.warning} />
@@ -351,18 +425,6 @@ export default function PlayerModal() {
           ) : null}
 
           <View style={styles.bottomRow}>
-            <Pressable
-              onPress={toggleLyrics}
-              hitSlop={12}
-              accessibilityRole="button"
-              accessibilityLabel={showLyrics ? 'Hide lyrics' : 'Show lyrics'}
-            >
-              <Ionicons
-                name="chatbubble-ellipses-outline"
-                size={26}
-                color={showLyrics ? colors.accent : 'rgba(255,255,255,0.85)'}
-              />
-            </Pressable>
             <Pressable
               onPress={toggleShuffle}
               hitSlop={12}
@@ -388,13 +450,55 @@ export default function PlayerModal() {
             </Pressable>
           </View>
 
-          {showLyrics ? (
-            <View
-              style={styles.lyricsSection}
-              onLayout={(e) => { lyricsYRef.current = e.nativeEvent.layout.y; }}
-            >
-              <Text style={styles.lyricsHeading}>Lyrics</Text>
-              <LyricsView lyrics={lyrics} onSeekLine={seekTo} />
+          {mbLoading ? (
+            <View style={styles.mbSection}>
+              <View style={styles.mbLoadingRow}>
+                <ActivityIndicator size="small" color="rgba(255,255,255,0.55)" />
+                <Text style={styles.mbMuted}>About this track · MusicBrainz</Text>
+              </View>
+            </View>
+          ) : mbHasInfo && mbData ? (
+            <View style={styles.mbSection}>
+              <Text style={styles.mbHeading}>About this track · MusicBrainz</Text>
+              {mbReleaseDate ? (
+                <Text style={styles.mbText}>Released {mbReleaseDate}</Text>
+              ) : null}
+              {mbAlbum ? <Text style={styles.mbText}>Album · {mbAlbum}</Text> : null}
+              {mbArtistLine ? (
+                <View style={styles.mbArtistRow}>
+                  <Text style={styles.mbText}>{mbArtistLine}</Text>
+                  {mbData.artist?.verified ? (
+                    <Ionicons
+                      name="checkmark-circle"
+                      size={16}
+                      color={colors.accent}
+                      accessibilityLabel="Verified artist"
+                    />
+                  ) : null}
+                </View>
+              ) : null}
+              {mbDisambiguation ? (
+                <Text style={styles.mbMuted}>{mbDisambiguation}</Text>
+              ) : null}
+              {mbChips.length > 0 ? (
+                <View style={styles.mbChips}>
+                  {mbChips.map((chip) => (
+                    <View key={chip} style={styles.mbChip}>
+                      <Text style={styles.mbChipText}>{chip}</Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+              {mbCredits.length > 0 ? (
+                <View style={styles.mbCredits}>
+                  <Text style={styles.mbCreditsHeading}>Credits</Text>
+                  {mbCredits.map((credit, index) => (
+                    <Text key={`${credit.name}-${index}`} style={styles.mbText}>
+                      {credit.name}{credit.role ? ` · ${credit.role}` : ''}
+                    </Text>
+                  ))}
+                </View>
+              ) : null}
             </View>
           ) : null}
 
@@ -477,8 +581,8 @@ const styles = StyleSheet.create({
   },
   volumeFill: { height: '100%', borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.9)' },
   bottomRow: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 64, marginTop: spacing.xl,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 72, marginTop: spacing.xl,
   },
   fullSongButton: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm,
@@ -498,10 +602,27 @@ const styles = StyleSheet.create({
   },
   errorText: { ...typography.caption, color: 'rgba(255,255,255,0.85)', flex: 1, lineHeight: 17 },
   errorAction: { ...typography.caption, color: colors.accent, fontWeight: '700' },
-  lyricsSection: {
-    marginTop: spacing.xxl, paddingHorizontal: spacing.xxl, gap: spacing.sm,
+  mbSection: {
+    marginTop: spacing.xxl, marginHorizontal: spacing.xxl, gap: spacing.sm,
+    padding: spacing.lg, borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.08)',
   },
-  lyricsHeading: { ...typography.section, color: '#fff', marginBottom: spacing.xs },
+  mbHeading: { ...typography.section, color: '#fff', marginBottom: spacing.xs },
+  mbText: { ...typography.caption, color: 'rgba(255,255,255,0.88)', lineHeight: 18 },
+  mbMuted: { ...typography.caption, color: 'rgba(255,255,255,0.55)', lineHeight: 18 },
+  mbLoadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  mbArtistRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  mbChips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
+  mbChip: {
+    borderRadius: 999, paddingHorizontal: spacing.md, paddingVertical: 5,
+    backgroundColor: 'rgba(255,255,255,0.13)',
+  },
+  mbChipText: { ...typography.caption, color: '#fff', fontWeight: '600' },
+  mbCredits: { gap: 2, marginTop: spacing.xs },
+  mbCreditsHeading: {
+    ...typography.caption, color: 'rgba(255,255,255,0.55)',
+    fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6,
+  },
   queueSection: { marginTop: spacing.xxl, gap: spacing.xs },
   queueHeading: {
     ...typography.section, color: '#fff',

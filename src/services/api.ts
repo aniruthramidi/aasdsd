@@ -437,6 +437,318 @@ function discordUrlFromBody(raw: unknown): string | null {
   );
 }
 
+
+// --- MusicBrainz enrichment (GET /api/musicbrainz/enrich) ---
+
+export interface MusicBrainzArtist {
+  mbid: string | null;
+  name: string | null;
+  type: string | null;
+  country: string | null;
+  area: string | null;
+  disambiguation: string | null;
+  genres: string[];
+  tags: string[];
+  lifeSpan: { begin: string | null; end: string | null; ended: boolean | null } | string | null;
+  verified: boolean;
+  score: number | null;
+}
+
+export interface MusicBrainzRelease {
+  mbid: string | null;
+  title: string | null;
+  date: string | null;
+  country: string | null;
+  status: string | null;
+  primaryType: string | null;
+  secondaryTypes: string[];
+  genres: string[];
+  tags: string[];
+  artistCredit: string | null;
+  disambiguation: string | null;
+}
+
+export interface MusicBrainzCredit {
+  name: string;
+  role: string | null;
+}
+
+export interface MusicBrainzRecording {
+  mbid: string | null;
+  title: string | null;
+  firstReleaseDate: string | null;
+  lengthMs: number | null;
+  genres: string[];
+  tags: string[];
+  artistCredit: string | null;
+  credits: MusicBrainzCredit[];
+}
+
+export interface MusicBrainzEnrichment {
+  source: string | null;
+  artist: MusicBrainzArtist | null;
+  release: MusicBrainzRelease | null;
+  recording: MusicBrainzRecording | null;
+}
+
+export interface MusicBrainzEnrichParams {
+  artist?: string | null;
+  album?: string | null;
+  track?: string | null;
+}
+
+/** Genres/tags may arrive as strings or { name, count } objects. */
+function mbStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    const text = typeof item === 'string'
+      ? item.trim()
+      : firstString(asRecord(item).name, asRecord(item).title);
+    if (text && !out.some((v) => v.toLowerCase() === text.toLowerCase())) out.push(text);
+  }
+  return out;
+}
+
+function mbNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function mbArtistCredit(value: unknown): string | null {
+  if (typeof value === 'string') return firstString(value);
+  if (Array.isArray(value)) {
+    const names = value
+      .map((item) => typeof item === 'string'
+        ? item.trim()
+        : firstString(asRecord(item).name, asRecord(asRecord(item).artist).name))
+      .filter((v): v is string => Boolean(v));
+    return names.length > 0 ? names.join(', ') : null;
+  }
+  return firstString(asRecord(value).name);
+}
+
+function parseMusicBrainzEnrichment(raw: unknown): MusicBrainzEnrichment {
+  const root = asRecord(raw);
+  const body = asRecord(root.data && typeof root.data === 'object' ? root.data : root);
+  const artistRaw = body.artist && typeof body.artist === 'object' ? asRecord(body.artist) : null;
+  const releaseRaw = body.release && typeof body.release === 'object' ? asRecord(body.release) : null;
+  const recordingRaw = body.recording && typeof body.recording === 'object' ? asRecord(body.recording) : null;
+
+  const lifeSpanRaw = artistRaw?.lifeSpan ?? artistRaw?.['life-span'];
+  const lifeSpan: MusicBrainzArtist['lifeSpan'] = typeof lifeSpanRaw === 'string'
+    ? firstString(lifeSpanRaw)
+    : lifeSpanRaw && typeof lifeSpanRaw === 'object'
+      ? {
+          begin: firstString(asRecord(lifeSpanRaw).begin),
+          end: firstString(asRecord(lifeSpanRaw).end),
+          ended: firstBoolean(asRecord(lifeSpanRaw).ended),
+        }
+      : null;
+
+  const credits: MusicBrainzCredit[] = Array.isArray(recordingRaw?.credits)
+    ? recordingRaw.credits.flatMap((item) => {
+        if (typeof item === 'string') {
+          return item.trim() ? [{ name: item.trim(), role: null }] : [];
+        }
+        const rec = asRecord(item);
+        const name = firstString(rec.name, asRecord(rec.artist).name, rec.artistCredit);
+        if (!name) return [];
+        return [{ name, role: firstString(rec.role, rec.type, rec.instrument, rec.relationship) }];
+      })
+    : [];
+
+  return {
+    source: firstString(body.source),
+    artist: artistRaw
+      ? {
+          mbid: firstString(artistRaw.mbid, artistRaw.id),
+          name: firstString(artistRaw.name),
+          type: firstString(artistRaw.type),
+          country: firstString(artistRaw.country),
+          area: firstString(artistRaw.area),
+          disambiguation: firstString(artistRaw.disambiguation),
+          genres: mbStringArray(artistRaw.genres),
+          tags: mbStringArray(artistRaw.tags),
+          lifeSpan,
+          verified: firstBoolean(artistRaw.verified) ?? false,
+          score: mbNumber(artistRaw.score),
+        }
+      : null,
+    release: releaseRaw
+      ? {
+          mbid: firstString(releaseRaw.mbid, releaseRaw.id),
+          title: firstString(releaseRaw.title, releaseRaw.name),
+          date: firstString(releaseRaw.date, releaseRaw.releaseDate),
+          country: firstString(releaseRaw.country),
+          status: firstString(releaseRaw.status),
+          primaryType: firstString(releaseRaw.primaryType, releaseRaw.type),
+          secondaryTypes: mbStringArray(releaseRaw.secondaryTypes),
+          genres: mbStringArray(releaseRaw.genres),
+          tags: mbStringArray(releaseRaw.tags),
+          artistCredit: mbArtistCredit(releaseRaw.artistCredit),
+          disambiguation: firstString(releaseRaw.disambiguation),
+        }
+      : null,
+    recording: recordingRaw
+      ? {
+          mbid: firstString(recordingRaw.mbid, recordingRaw.id),
+          title: firstString(recordingRaw.title, recordingRaw.name),
+          firstReleaseDate: firstString(
+            recordingRaw.firstReleaseDate, recordingRaw['first-release-date'],
+          ),
+          lengthMs: mbNumber(recordingRaw.lengthMs ?? recordingRaw.length),
+          genres: mbStringArray(recordingRaw.genres),
+          tags: mbStringArray(recordingRaw.tags),
+          artistCredit: mbArtistCredit(recordingRaw.artistCredit),
+          credits,
+        }
+      : null,
+  };
+}
+
+// --- AI song generation (/api/generate, MUSICAPI_KEY stays server-side) ---
+
+export interface GenerateStatus {
+  configured: boolean;
+  available: boolean;
+  reason: string | null;
+}
+
+export interface CreateAiSongInput {
+  prompt: string;
+  tags?: string;
+  title?: string;
+  customMode?: boolean;
+}
+
+export type AiSongTaskStatus = 'pending' | 'running' | 'succeeded' | 'failed';
+
+export interface AiSong {
+  id: string;
+  title: string;
+  audioUrl: string | null;
+  imageUrl: string | null;
+  durationSeconds: number | null;
+  tags: string | null;
+  lyrics: string | null;
+}
+
+export interface AiSongTask {
+  taskId: string;
+  status: AiSongTaskStatus;
+  songs: AiSong[];
+  error: string | null;
+}
+
+const NOT_CONFIGURED_REASON =
+  'AI generation is not configured on the server — add MUSICAPI_KEY to the backend environment.';
+
+function parseGenerateStatus(raw: unknown): GenerateStatus {
+  const root = asRecord(raw);
+  const body = asRecord(root.data && typeof root.data === 'object' ? root.data : root);
+  const configured = firstBoolean(body.configured, body.isConfigured) ?? false;
+  const available = firstBoolean(body.available, body.enabled, body.ready) ?? configured;
+  return {
+    configured,
+    available: configured && available,
+    reason: firstString(body.reason, body.message, body.detail)
+      ?? (configured ? null : NOT_CONFIGURED_REASON),
+  };
+}
+
+function normaliseTaskStatus(value: unknown, hasSongs: boolean): AiSongTaskStatus {
+  const status = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (['succeeded', 'success', 'complete', 'completed', 'done', 'ready'].includes(status)) {
+    return 'succeeded';
+  }
+  if (['failed', 'failure', 'error', 'errored', 'cancelled', 'canceled'].includes(status)) {
+    return 'failed';
+  }
+  if (['running', 'processing', 'generating', 'in_progress', 'in-progress'].includes(status)) {
+    return 'running';
+  }
+  if (['pending', 'queued', 'waiting', 'created', 'submitted'].includes(status)) {
+    return 'pending';
+  }
+  // Unknown/absent status: songs present means it finished, else assume
+  // it is still working so the caller keeps polling until its deadline.
+  return hasSongs ? 'succeeded' : 'running';
+}
+
+function parseAiSong(raw: unknown, index: number): AiSong | null {
+  const song = asRecord(raw);
+  const audioUrl = firstString(
+    song.audioUrl, song.audio_url, song.url, song.streamUrl, song.stream_url,
+  );
+  const id = firstString(song.id, song.songId, song.song_id) ?? audioUrl;
+  if (!id && !audioUrl) return null;
+  const duration = mbNumber(
+    song.durationSeconds ?? song.duration_seconds ?? song.duration,
+  );
+  const tags = Array.isArray(song.tags)
+    ? song.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).join(', ') || null
+    : firstString(song.tags, song.style, song.genre);
+  return {
+    id: id ?? `song-${index}`,
+    title: firstString(song.title, song.name) ?? 'Untitled AI song',
+    audioUrl,
+    imageUrl: firstString(
+      song.imageUrl, song.image_url, song.thumbnailUrl, song.thumbnail_url, song.coverUrl,
+    ),
+    durationSeconds: duration != null && duration > 0 ? duration : null,
+    tags,
+    lyrics: firstString(song.lyrics, song.lyric, song.text),
+  };
+}
+
+function parseAiSongTask(raw: unknown, fallbackTaskId = ''): AiSongTask {
+  const root = asRecord(raw);
+  const body = asRecord(root.data && typeof root.data === 'object' ? root.data : root);
+  const rawSongs = Array.isArray(body.songs) ? body.songs
+    : Array.isArray(body.results) ? body.results
+    : Array.isArray(body.tracks) ? body.tracks
+    : body.song && typeof body.song === 'object' ? [body.song]
+    : [];
+  const songs = rawSongs
+    .map((song, index) => parseAiSong(song, index))
+    .filter((song): song is AiSong => Boolean(song));
+  const errorRaw = body.error ?? body.errorMessage ?? body.detail;
+  const error = typeof errorRaw === 'string' && errorRaw.trim()
+    ? errorRaw.trim()
+    : firstString(asRecord(errorRaw).message, asRecord(errorRaw).detail);
+  return {
+    taskId: firstString(body.taskId, body.task_id, body.id) ?? fallbackTaskId,
+    status: normaliseTaskStatus(body.status ?? body.state, songs.length > 0),
+    songs,
+    error,
+  };
+}
+
+/** Map a generated song onto the shared Track shape (full audio_url). */
+export function aiSongToTrack(song: AiSong): Track {
+  return {
+    id: song.id.startsWith('generated:') ? song.id : `generated:${song.id}`,
+    title: song.title,
+    artist: 'AI generated',
+    album: 'AI Songs',
+    durationMs: song.durationSeconds != null ? Math.round(song.durationSeconds * 1000) : 0,
+    genre: song.tags ?? 'AI generated',
+    year: new Date().getFullYear(),
+    bpm: 0,
+    artwork: { primary: '#3B1E54', secondary: '#BF5AF2', glow: '#7C6CFF', icon: 'sparkles' },
+    thumbnailUrl: squareArtworkUrl(song.imageUrl),
+    source: 'generated',
+    audioUrl: song.audioUrl ?? undefined,
+    lyrics: song.lyrics ?? undefined,
+    tags: song.tags ?? undefined,
+  };
+}
+
 export const tunelyApi = {
   health: () => request<{ ok: boolean }>('/api/health'),
   search: (q: string, filter?: SearchFilter) =>
@@ -463,6 +775,20 @@ export const tunelyApi = {
     return albums.filter((a) => a.id).map(apiAlbumToAlbum);
   },
 
+  /** MusicBrainz enrichment for a track/album; null fields mean no match. */
+  musicbrainzEnrich: async (
+    params: MusicBrainzEnrichParams,
+  ): Promise<MusicBrainzEnrichment> => {
+    const query = new URLSearchParams();
+    const artist = params.artist?.trim();
+    const album = params.album?.trim();
+    const track = params.track?.trim();
+    if (artist) query.set('artist', artist);
+    if (album) query.set('album', album);
+    if (track) query.set('track', track);
+    const raw = await request<unknown>(withParams('/api/musicbrainz/enrich', query));
+    return parseMusicBrainzEnrichment(raw);
+  },
   /** Lyrics for a track; unavailable is a normal result, not an error. */
   lyrics: async (track: Pick<Track, 'id' | 'title' | 'artist'>): Promise<LyricsResult> => {
     const params = new URLSearchParams({ title: track.title, artist: track.artist });
@@ -608,4 +934,46 @@ export const tunelyApi = {
     request('/api/discord/presence', {
       method: 'POST', body: JSON.stringify(payload),
     }),
+
+  // --- AI song generation ---
+
+  /**
+   * Whether the backend can generate songs. A missing endpoint (older
+   * backend) reads as "not configured" rather than an error, so the UI
+   * can show its disabled state; network failures still throw.
+   */
+  generateStatus: async (): Promise<GenerateStatus> => {
+    try {
+      return parseGenerateStatus(await request<unknown>('/api/generate/status'));
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 501)) {
+        return { configured: false, available: false, reason: NOT_CONFIGURED_REASON };
+      }
+      throw err;
+    }
+  },
+
+  /** Start a generation task; poll it with pollAiSong. */
+  createAiSong: async (input: CreateAiSongInput): Promise<AiSongTask> => {
+    const prompt = input.prompt.trim();
+    if (!prompt) throw new Error('Describe the song you want first.');
+    const body: Record<string, unknown> = { prompt };
+    if (input.tags?.trim()) body.tags = input.tags.trim();
+    if (input.title?.trim()) body.title = input.title.trim();
+    if (input.customMode != null) body.customMode = input.customMode;
+    const raw = await request<unknown>('/api/generate', {
+      method: 'POST', body: JSON.stringify(body),
+    });
+    const task = parseAiSongTask(raw);
+    if (!task.taskId && task.songs.length === 0) {
+      throw new Error('The server did not return a generation task. Try again.');
+    }
+    return task;
+  },
+
+  /** Fetch one generation task's status/songs (single poll, no retry). */
+  pollAiSong: async (taskId: string): Promise<AiSongTask> => {
+    const raw = await request<unknown>(`/api/generate/${encodeURIComponent(taskId)}`);
+    return parseAiSongTask(raw, taskId);
+  },
 };

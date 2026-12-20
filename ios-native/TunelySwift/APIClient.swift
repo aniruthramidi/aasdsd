@@ -243,6 +243,37 @@ struct APIClient {
         return text.isEmpty ? nil : Lyrics(text: text)
     }
 
+    /// `GET /api/musicbrainz/enrich?artist=…&album=…&track=…`
+    ///
+    /// Best-effort MusicBrainz metadata for the player ("About this
+    /// track"): `{ source, artist: {…}|null, release: {…}|null,
+    /// recording: {…}|null }`. Empty/nil params are omitted; a 404
+    /// (endpoint not deployed yet) or an all-null payload returns an
+    /// empty enrichment, which the player simply hides.
+    func musicBrainzEnrich(
+        artist: String?,
+        album: String?,
+        track: String?
+    ) async throws -> MusicBrainzEnrichment {
+        var queryItems: [URLQueryItem] = []
+        for (name, value) in [("artist", artist), ("album", album), ("track", track)] {
+            if let value = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !value.isEmpty {
+                queryItems.append(URLQueryItem(name: name, value: value))
+            }
+        }
+        guard !queryItems.isEmpty else { return MusicBrainzEnrichment() }
+        let json: Any
+        do {
+            json = try await getJSON(
+                path: "/api/musicbrainz/enrich", queryItems: queryItems
+            )
+        } catch let error as APIError where error.isNotFound {
+            return MusicBrainzEnrichment()
+        }
+        return Self.parseMusicBrainzEnrichment(from: json)
+    }
+
     // MARK: - Discord linking & Rich Presence
     //
     // Mirrors the Expo app: linking is server-side OAuth (the app only
@@ -624,6 +655,130 @@ struct APIClient {
 
         let text = string(dict, ["lyrics", "text", "plainLyrics", "syncedLyrics"])
         return Lyrics(text: text, lines: lines)
+    }
+
+    /// Parse `{ source, artist, release, recording }` from
+    /// `/api/musicbrainz/enrich`. Every field is optional; genres,
+    /// tags, and secondary types may be plain strings or `{ name }`
+    /// objects, and credits may be strings or
+    /// `{ name, role/type/relationship }` objects (normalized to
+    /// "Name — role" display lines).
+    static func parseMusicBrainzEnrichment(from json: Any) -> MusicBrainzEnrichment {
+        guard let root = json as? [String: Any] else { return MusicBrainzEnrichment() }
+        let body = (root["data"] as? [String: Any]) ?? root
+
+        var enrichment = MusicBrainzEnrichment(
+            source: string(body, ["source"])
+        )
+
+        if let artist = body["artist"] as? [String: Any] {
+            enrichment.artist = MusicBrainzEnrichment.Artist(
+                mbid: string(artist, ["mbid", "id"]),
+                name: string(artist, ["name"]),
+                type: string(artist, ["type"]),
+                country: string(artist, ["country"]),
+                area: string(artist, ["area"]),
+                disambiguation: string(artist, ["disambiguation"]),
+                genres: stringArray(artist["genres"]),
+                tags: stringArray(artist["tags"]),
+                verified: boolValue(artist["verified"]),
+                score: number(artist["score"])
+            )
+        }
+
+        if let release = body["release"] as? [String: Any] {
+            enrichment.release = MusicBrainzEnrichment.Release(
+                mbid: string(release, ["mbid", "id"]),
+                title: string(release, ["title", "name"]),
+                date: string(release, ["date", "releaseDate"]),
+                country: string(release, ["country"]),
+                status: string(release, ["status"]),
+                primaryType: string(release, ["primaryType", "primary_type"]),
+                secondaryTypes: stringArray(
+                    release["secondaryTypes"] ?? release["secondary_types"]
+                ),
+                genres: stringArray(release["genres"]),
+                tags: stringArray(release["tags"]),
+                artistCredit: string(release, ["artistCredit", "artist_credit"]),
+                disambiguation: string(release, ["disambiguation"])
+            )
+        }
+
+        if let recording = body["recording"] as? [String: Any] {
+            enrichment.recording = MusicBrainzEnrichment.Recording(
+                mbid: string(recording, ["mbid", "id"]),
+                title: string(recording, ["title", "name"]),
+                firstReleaseDate: string(
+                    recording, ["firstReleaseDate", "first_release_date"]
+                ),
+                lengthMs: number(recording["lengthMs"] ?? recording["length_ms"])
+                    .map { Int($0) },
+                genres: stringArray(recording["genres"]),
+                tags: stringArray(recording["tags"]),
+                artistCredit: string(recording, ["artistCredit", "artist_credit"]),
+                credits: creditsArray(recording["credits"])
+            )
+        }
+
+        return enrichment
+    }
+
+    /// `["pop", …]` or `[{ name: "pop", count: … }, …]` → `["pop", …]`.
+    private static func stringArray(_ value: Any?) -> [String] {
+        guard let array = value as? [Any] else { return [] }
+        return array.compactMap { element in
+            if let text = element as? String,
+               !text.trimmingCharacters(in: .whitespaces).isEmpty {
+                return text
+            }
+            if let dict = element as? [String: Any] {
+                return string(dict, ["name", "title"])
+            }
+            return nil
+        }
+    }
+
+    /// Credits as strings, or objects with a name plus a role-ish
+    /// field, normalized to "Name — role" (or just "Name").
+    private static func creditsArray(_ value: Any?) -> [String] {
+        guard let array = value as? [Any] else { return [] }
+        var seen = Set<String>()
+        var credits: [String] = []
+        for element in array {
+            let line: String?
+            if let text = element as? String,
+               !text.trimmingCharacters(in: .whitespaces).isEmpty {
+                line = text
+            } else if let dict = element as? [String: Any],
+                      let name = string(dict, ["name", "artist", "credit"]) {
+                if let role = string(
+                    dict, ["role", "type", "relationship", "relation"]
+                ) {
+                    line = "\(name) — \(role)"
+                } else {
+                    line = name
+                }
+            } else {
+                line = nil
+            }
+            if let line, seen.insert(line.lowercased()).inserted {
+                credits.append(line)
+            }
+        }
+        return credits
+    }
+
+    private static func boolValue(_ value: Any?) -> Bool? {
+        if let bool = value as? Bool { return bool }
+        if let number = value as? NSNumber { return number.boolValue }
+        if let text = value as? String {
+            switch text.lowercased() {
+            case "true", "yes", "1": return true
+            case "false", "no", "0": return false
+            default: return nil
+            }
+        }
+        return nil
     }
 
     // MARK: Small helpers

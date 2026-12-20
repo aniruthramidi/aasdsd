@@ -4,16 +4,15 @@ import WebKit
 /// Full-screen player: square artwork and a 30-second preview by
 /// default — no YouTube video screen. Tapping "Full song" swaps in the
 /// official YouTube embed, fully visible (no stream extraction), with
-/// transport controls, a volume slider, and lyrics from
-/// `GET /api/lyrics/{videoId}`.
+/// transport controls, a volume slider, and a best-effort MusicBrainz
+/// "About this track" section. Lyrics live in their own tab, not here.
 struct PlayerView: View {
     @EnvironmentObject private var player: PlayerStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var embedError: String?
-    @State private var lyrics: Lyrics?
-    @State private var lyricsLoadedFor: String?
-    @State private var isLoadingLyrics = false
+    @State private var enrichment: MusicBrainzEnrichment?
+    @State private var enrichmentLoadedFor: String?
 
     var body: some View {
         NavigationStack {
@@ -135,7 +134,7 @@ struct PlayerView: View {
                         progress
                         transportControls
                         volumeControl
-                        lyricsSection
+                        musicBrainzSection(for: track)
                     }
                     .padding(.horizontal, 24)
                     .padding(.top, 12)
@@ -166,7 +165,7 @@ struct PlayerView: View {
         .safeAreaInset(edge: .top) { grabBar }
         .task(id: player.current?.id) {
             embedError = nil
-            await loadLyrics()
+            await loadEnrichment()
         }
         .onDisappear {
             // The embed lives in this sheet, so closing it stops playback
@@ -273,67 +272,128 @@ struct PlayerView: View {
         }
     }
 
+    /// "About this track · MusicBrainz" — best-effort metadata below
+    /// the controls. Hidden entirely while loading, on failure, or
+    /// when MusicBrainz has no match for this track.
     @ViewBuilder
-    private var lyricsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Lyrics")
-                .font(.title3.weight(.bold))
+    private func musicBrainzSection(for track: Track) -> some View {
+        if let enrichment, enrichment.hasContent {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("About this track · MusicBrainz")
+                    .font(.title3.weight(.bold))
 
-            if isLoadingLyrics {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Loading lyrics…")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                if let album = enrichment.release?.title ?? track.albumTitle,
+                   !album.isEmpty {
+                    infoRow(label: "Album", value: album)
                 }
-            } else if let lyrics, !lyrics.lines.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(lyrics.lines) { line in
-                        Text(line.text)
-                            .font(.body.weight(isCurrentLine(line) ? .bold : .regular))
-                            .foregroundStyle(isCurrentLine(line) ? .primary : .secondary)
+                if let releaseType = Self.releaseTypeLabel(enrichment.release) {
+                    infoRow(label: "Release type", value: releaseType)
+                }
+                if let date = enrichment.release?.date
+                    ?? enrichment.recording?.firstReleaseDate {
+                    infoRow(label: "Released", value: date)
+                }
+                if let artistName = enrichment.artist?.name
+                    ?? enrichment.recording?.artistCredit
+                    ?? enrichment.release?.artistCredit {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("Artist")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 96, alignment: .leading)
+                        Text(artistName)
+                            .font(.subheadline)
+                        if enrichment.artist?.verified == true {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.accent)
+                                .accessibilityLabel("Verified artist")
+                        }
+                        Spacer(minLength: 0)
                     }
                 }
-            } else if let lyrics, let text = lyrics.text,
-                      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(text)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                Text("Lyrics aren't available for this track yet.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                if let type = enrichment.artist?.type {
+                    infoRow(label: "Artist type", value: type)
+                }
+                if let country = enrichment.artist?.country ?? enrichment.artist?.area {
+                    infoRow(label: "Country", value: country)
+                }
+                if !enrichment.allGenres.isEmpty {
+                    infoRow(
+                        label: "Genres",
+                        value: enrichment.allGenres.joined(separator: ", ")
+                    )
+                }
+                if !enrichment.allTags.isEmpty {
+                    infoRow(
+                        label: "Tags",
+                        value: enrichment.allTags.joined(separator: ", ")
+                    )
+                }
+                if let credits = enrichment.recording?.credits, !credits.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Credits")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        ForEach(credits, id: \.self) { credit in
+                            Text(credit)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .background(
+                Theme.surface,
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(18)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    private func isCurrentLine(_ line: LyricLine) -> Bool {
-        guard let start = line.startSeconds, let lyrics else { return false }
-        let started = lyrics.lines
-            .compactMap(\.startSeconds)
-            .filter { $0 <= player.positionSeconds }
-            .max()
-        return started == start
+    private func infoRow(label: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(label)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 96, alignment: .leading)
+            Text(value)
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
-    private func loadLyrics() async {
+    /// "Album", "Album · Soundtrack", … from the release's types.
+    private static func releaseTypeLabel(
+        _ release: MusicBrainzEnrichment.Release?
+    ) -> String? {
+        guard let release else { return nil }
+        var parts: [String] = []
+        if let primaryType = release.primaryType { parts.append(primaryType) }
+        parts.append(contentsOf: release.secondaryTypes)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func loadEnrichment() async {
         guard let track = player.current else { return }
-        guard lyricsLoadedFor != track.id else { return }
-        isLoadingLyrics = true
-        lyrics = nil
+        guard enrichmentLoadedFor != track.id else { return }
+        enrichment = nil
         do {
-            lyrics = try await APIClient.shared.lyrics(for: track)
+            let loaded = try await APIClient.shared.musicBrainzEnrich(
+                artist: track.artist,
+                album: track.albumTitle,
+                track: track.title
+            )
+            guard !Task.isCancelled, player.current?.id == track.id else { return }
+            enrichment = loaded.hasContent ? loaded : nil
+            enrichmentLoadedFor = track.id
         } catch {
-            // Lyrics are best-effort: any failure is just "not available".
-            lyrics = nil
-        }
-        if !Task.isCancelled {
-            lyricsLoadedFor = track.id
-            isLoadingLyrics = false
+            // Best-effort: any failure just hides the section, and
+            // leaving `enrichmentLoadedFor` unset lets a reopen retry.
+            if !Task.isCancelled, player.current?.id == track.id {
+                enrichment = nil
+            }
         }
     }
 

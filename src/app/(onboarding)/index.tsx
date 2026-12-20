@@ -58,6 +58,7 @@ export default function OnboardingScreen() {
       : 'welcome';
 
   const authStatus = useAuthStore((state) => state.status);
+  const continueAsGuest = useAuthStore((state) => state.continueAsGuest);
   const complete = useOnboardingStore((state) => state.complete);
 
   const [step, setStep] = useState<Step>(initialStep);
@@ -166,13 +167,15 @@ export default function OnboardingScreen() {
     try {
       await complete({ favouriteArtists: selectedArtists, languages });
       if (mode) {
+        // Edit/redo from Profile returns there.
         router.replace('/(tabs)/profile');
-      } else if (authStatus === 'authenticated') {
-        // Existing session: straight into the app, no login again.
-        router.replace('/(tabs)');
       } else {
-        // New user: onboarding first, then the existing login flow.
-        router.replace('/(auth)/login');
+        // Straight to Home after languages — no login screen. A guest
+        // session (status 'authenticated', no user) also keeps the
+        // _layout gate from bouncing back to login; signing in stays
+        // reachable from Profile.
+        if (authStatus !== 'authenticated') await continueAsGuest();
+        router.replace('/(tabs)');
       }
     } finally {
       setSaving(false);

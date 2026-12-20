@@ -44,7 +44,9 @@ export function TrackRow({
       return;
     }
     if (!isCurrent) playTrack(track, contextQueue);
-    if (track.source === 'youtube' && openPlayer) router.push('/player');
+    if ((track.source === 'youtube' || track.source === 'generated') && openPlayer) {
+      router.push('/player');
+    }
   };
 
   return (

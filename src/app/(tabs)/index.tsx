@@ -137,7 +137,10 @@ export default function HomeScreen() {
   const recentTracks = useMemo(
     () => recentTrackIds
       .map((id) => remoteTracksById[id])
-      .filter((item): item is Track => Boolean(item && item.source === 'youtube')),
+      .filter(
+        (item): item is Track =>
+          Boolean(item && (item.source === 'youtube' || item.source === 'generated')),
+      ),
     [recentTrackIds, remoteTracksById],
   );
 

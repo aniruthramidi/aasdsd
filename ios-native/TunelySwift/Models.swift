@@ -57,6 +57,109 @@ struct Lyrics: Hashable {
     }
 }
 
+/// MusicBrainz enrichment for the playing track, from
+/// `GET /api/musicbrainz/enrich?artist=…&album=…&track=…`.
+///
+/// Every field is optional: the backend returns `null` for whichever of
+/// artist / release / recording it couldn't match, and individual
+/// fields inside each object may be missing too. `APIClient` parses
+/// defensively (genres/tags/credits may be plain strings or
+/// `{ name, … }` objects) and normalizes credits to display strings.
+/// The player shows this best-effort and hides it when `hasContent`
+/// is false.
+struct MusicBrainzEnrichment: Equatable {
+    struct Artist: Equatable {
+        var mbid: String?
+        var name: String?
+        var type: String?
+        var country: String?
+        var area: String?
+        var disambiguation: String?
+        var genres: [String] = []
+        var tags: [String] = []
+        var verified: Bool?
+        var score: Double?
+    }
+
+    struct Release: Equatable {
+        var mbid: String?
+        var title: String?
+        var date: String?
+        var country: String?
+        var status: String?
+        var primaryType: String?
+        var secondaryTypes: [String] = []
+        var genres: [String] = []
+        var tags: [String] = []
+        var artistCredit: String?
+        var disambiguation: String?
+    }
+
+    struct Recording: Equatable {
+        var mbid: String?
+        var title: String?
+        var firstReleaseDate: String?
+        var lengthMs: Int?
+        var genres: [String] = []
+        var tags: [String] = []
+        var artistCredit: String?
+        /// Display-ready credit lines, e.g. "Name — producer".
+        var credits: [String] = []
+    }
+
+    var source: String?
+    var artist: Artist?
+    var release: Release?
+    var recording: Recording?
+
+    /// True when there is anything worth showing in the player —
+    /// an all-empty match counts as no data.
+    var hasContent: Bool {
+        if let artist,
+           artist.name != nil || artist.type != nil || artist.country != nil
+            || artist.area != nil || !artist.genres.isEmpty || !artist.tags.isEmpty {
+            return true
+        }
+        if let release,
+           release.title != nil || release.date != nil
+            || !release.genres.isEmpty || !release.tags.isEmpty {
+            return true
+        }
+        if let recording,
+           recording.firstReleaseDate != nil || !recording.credits.isEmpty
+            || !recording.genres.isEmpty || !recording.tags.isEmpty {
+            return true
+        }
+        return false
+    }
+
+    /// Genres from recording, release, then artist — deduped, capped.
+    var allGenres: [String] {
+        Self.deduped((recording?.genres ?? []) + (release?.genres ?? []) + (artist?.genres ?? []))
+    }
+
+    /// Tags from recording, release, then artist — deduped, capped,
+    /// minus anything already shown as a genre.
+    var allTags: [String] {
+        let genres = Set(allGenres.map { $0.lowercased() })
+        return Self.deduped(
+            (recording?.tags ?? []) + (release?.tags ?? []) + (artist?.tags ?? [])
+        ).filter { !genres.contains($0.lowercased()) }
+    }
+
+    private static func deduped(_ values: [String], limit: Int = 8) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for value in values {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else { continue }
+            result.append(trimmed)
+            if result.count >= limit { break }
+        }
+        return result
+    }
+}
+
 /// Discord linking state from `GET /api/discord/status`, mirroring the
 /// Expo app's Profile → Discord section. Linking is server-side OAuth;
 /// the app never sees Discord tokens. `configured == false` means the

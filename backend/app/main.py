@@ -10,6 +10,17 @@ Discord linking (OAuth2 ``identify``) + presence payloads live in
 app/discord.py (DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET /
 DISCORD_REDIRECT_URI env; clear 503 when unconfigured).
 
+MusicBrainz metadata (search / lookups / best-effort enrich) lives in
+app/musicbrainz.py; no key needed, rate-limited + cached upstream.
+
+Optional Spotify23 RapidAPI metadata/search/lyrics (app/spotify23.py,
+RAPIDAPI_KEY env; disabled with a clear 503/status when absent).
+Download/stream endpoints are never used.
+
+Optional MusicAPI.ai AI song generation (app/musicapi.py,
+MUSICAPI_KEY env; /api/generate/* disabled with a clear 503/status
+when absent, and nothing is called upstream without the key).
+
 DEPRECATED: Google/YouTube account linking (/api/auth/*, /api/library/*)
 is kept working for now but the app no longer uses it; do not build on it.
 """
@@ -41,6 +52,12 @@ except Exception:
 from .discord import (DiscordError, build_presence, default_discord_client,
                       discord_configured, public_user)
 from .lyrics import fetch_lrclib, fetch_lrcapi, normalize_yt_lyrics
+from .musicapi import (MAX_PROMPT_LENGTH, MAX_TAGS_LENGTH, MAX_TITLE_LENGTH,
+                       MusicAPIError, MusicAPINotConfigured,
+                       default_musicapi_client, musicapi_configured)
+from .musicbrainz import MusicBrainzError, default_musicbrainz_client
+from .spotify23 import (Spotify23Error, Spotify23NotConfigured,
+                        default_spotify23_client, spotify23_configured)
 from .verome import default_verome_client, verome_base_url
 from .normalize import (normalize_album, normalize_artist, normalize_playlist,
                         normalize_search_result, normalize_song)
@@ -156,7 +173,7 @@ def _redact(text: Any) -> str:
     """Strip configured credentials from upstream error text before it
     reaches a response (ytmusicapi errors can echo the request payload)."""
     out = str(text)
-    for env in ("GOOGLE_CLIENT_SECRET", "GOOGLE_CLIENT_ID"):
+    for env in ("GOOGLE_CLIENT_SECRET", "GOOGLE_CLIENT_ID", "MUSICAPI_KEY"):
         value = os.getenv(env, "").strip()
         if value:
             out = out.replace(value, "[redacted]")
@@ -225,6 +242,16 @@ class PlaylistItemsBody(BaseModel):
 
 class LikeBody(BaseModel):
     rating: str = "LIKE"  # LIKE | DISLIKE | INDIFFERENT
+
+
+class GenerateBody(BaseModel):
+    # prompt is a song description, or the lyrics when customMode is
+    # true / title+tags are both given (see app/musicapi.py).
+    prompt: str = Field(min_length=1, max_length=MAX_PROMPT_LENGTH)
+    tags: Optional[str] = Field(default=None, max_length=MAX_TAGS_LENGTH)
+    title: Optional[str] = Field(default=None, max_length=MAX_TITLE_LENGTH)
+    customMode: Optional[bool] = None
+    mv: Optional[str] = None  # sonic-v3-5|v4|v4-5|v4-5-plus|v5 (default v5)
 
 
 # --------------------------------------------------------------------------- #
@@ -415,6 +442,17 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
     # Injectable for tests; factory may return None to disable Verome.
     app.state.verome_client_factory: Callable[[], Any] = default_verome_client
     app.state.discord_client_factory: Callable[[], Any] = default_discord_client
+    # Injectable for tests; default is a shared singleton (cache + the
+    # global MusicBrainz rate limiter must survive across requests).
+    app.state.musicbrainz_client_factory: Callable[[], Any] = \
+        default_musicbrainz_client
+    # Injectable for tests; singleton keeps the Spotify23 TTL cache.
+    app.state.spotify23_client_factory: Callable[[], Any] = \
+        default_spotify23_client
+    # Injectable for tests; default reads MUSICAPI_KEY per call and
+    # never calls upstream when it is absent.
+    app.state.musicapi_client_factory: Callable[[], Any] = \
+        default_musicapi_client
     app.state._public_client = None
 
     def public_client():
@@ -474,6 +512,18 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             raise HTTPException(502, f"YouTube Music request failed: {_redact(e)}") from e
 
     # ------------------------------- meta -------------------------------- #
+    def musicapi_is_configured() -> bool:
+        """Configured per the (injectable) client factory, else env."""
+        try:
+            client = app.state.musicapi_client_factory()
+        except Exception:
+            return musicapi_configured()
+        if client is None:
+            return False
+        configured = getattr(client, "configured", None)
+        return bool(configured) if configured is not None \
+            else musicapi_configured()
+
     @app.get("/api/health")
     def health():
         return {"ok": True, "service": "tunely-backend",
@@ -481,6 +531,9 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                 "veromeConfigured": verome_base_url() is not None,
                 "veromeUrl": verome_base_url(),
                 "discordConfigured": discord_configured(),
+                "musicbrainzConfigured": True,  # no key required
+                "spotify23Configured": spotify23_configured(),
+                "musicapiConfigured": musicapi_is_configured(),
                 "publicSearch": "Verome-API primary, ytmusicapi fallback"}
 
     @app.get("/")
@@ -826,6 +879,239 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                     "artists": [s["artist"] for s in sources if s["artist"]],
                     "queries": [s["query"] for s in sources]}
         return guard(load)
+
+    # ----------------------------- musicbrainz --------------------------- #
+    # Metadata search/lookups/enrich (app/musicbrainz.py). No key needed;
+    # upstream calls are rate-limited (>=1.1s apart) and cached 6h.
+    def musicbrainz_client():
+        client = app.state.musicbrainz_client_factory()
+        if client is None:
+            raise HTTPException(503, "MusicBrainz is not configured.")
+        return client
+
+    def mb_guard(fn):
+        try:
+            return fn()
+        except HTTPException:
+            raise
+        except MusicBrainzError as e:
+            # Upstream 503 (their rate limit) stays 503 so clients can
+            # back off; anything else upstream is a 502.
+            status = 503 if e.status == 503 else 502
+            headers = ({"Retry-After": str(int(e.retry_after))}
+                       if e.retry_after else None)
+            raise HTTPException(status, f"MusicBrainz request failed: {e}",
+                                headers=headers) from e
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+        except Exception as e:
+            raise HTTPException(502, f"MusicBrainz request failed: {e}") from e
+
+    @app.get("/api/musicbrainz/search")
+    def musicbrainz_search(
+            q: str = Query(min_length=1, max_length=300),
+            type: str = Query(default="artist",
+                              pattern="^(artist|release|recording|release-group)$"),
+            limit: int = Query(default=10, ge=1, le=25)):
+        results = mb_guard(lambda: musicbrainz_client().search(
+            q, entity_type=type, limit=limit))
+        if isinstance(results, dict):  # tolerate dict-shaped fakes/clients
+            results = results.get("results") or []
+        return {"query": q, "type": type, "source": "musicbrainz",
+                "results": results}
+
+    @app.get("/api/musicbrainz/artist")
+    def musicbrainz_artist_by_name(
+            name: str = Query(min_length=1, max_length=300)):
+        found = mb_guard(lambda: musicbrainz_client().artist_by_name(name))
+        if not found:
+            raise HTTPException(404, f"No MusicBrainz artist matching {name!r}")
+        return found
+
+    @app.get("/api/musicbrainz/artist/{mbid}")
+    def musicbrainz_artist(mbid: str = PathParam(pattern=r"^[\w-]{1,64}$")):
+        found = mb_guard(lambda: musicbrainz_client().get_artist(mbid))
+        if not found:
+            raise HTTPException(404, f"No MusicBrainz artist {mbid}")
+        return found
+
+    @app.get("/api/musicbrainz/release/{mbid}")
+    def musicbrainz_release(mbid: str = PathParam(pattern=r"^[\w-]{1,64}$")):
+        found = mb_guard(lambda: musicbrainz_client().get_release(mbid))
+        if not found:
+            raise HTTPException(404, f"No MusicBrainz release {mbid}")
+        return found
+
+    @app.get("/api/musicbrainz/recording/{mbid}")
+    def musicbrainz_recording(mbid: str = PathParam(pattern=r"^[\w-]{1,64}$")):
+        found = mb_guard(lambda: musicbrainz_client().get_recording(mbid))
+        if not found:
+            raise HTTPException(404, f"No MusicBrainz recording {mbid}")
+        return found
+
+    @app.get("/api/musicbrainz/enrich")
+    def musicbrainz_enrich(
+            artist: Optional[str] = Query(default=None, max_length=300),
+            album: Optional[str] = Query(default=None, max_length=300),
+            track: Optional[str] = Query(default=None, max_length=300)):
+        """Best-match MusicBrainz metadata for an artist/album/track.
+
+        Best-effort: upstream failure is 200 with null sections and an
+        ``error`` field, never a 500 (enrichment must not break playback
+        screens). At least one of artist/album/track is required.
+        """
+        artist = (artist or "").strip() or None
+        album = (album or "").strip() or None
+        track = (track or "").strip() or None
+        if not (artist or album or track):
+            raise HTTPException(
+                422, "Provide at least one of artist, album, track")
+        try:
+            found = musicbrainz_client().enrich(
+                artist=artist, album=album, track=track) or {}
+        except Exception as e:
+            found = {"error": str(e)[:500]}
+        return {"source": "musicbrainz",
+                "artist": found.get("artist"),
+                "release": found.get("release"),
+                "recording": found.get("recording"),
+                "error": found.get("error")}
+
+    # ----------------------------- spotify23 ----------------------------- #
+    # Optional Spotify23 RapidAPI metadata/search/lyrics (app/spotify23.py).
+    # Needs RAPIDAPI_KEY; without it status is clear and data routes 503.
+    # Download/stream endpoints are hard-blocked in the client, never used.
+    def spotify23_client():
+        client = app.state.spotify23_client_factory()
+        if client is None:
+            raise HTTPException(503, "Spotify23 is not configured. "
+                "Set RAPIDAPI_KEY in backend/.env (see backend/README.md).")
+        return client
+
+    def s23_guard(fn):
+        try:
+            return fn()
+        except HTTPException:
+            raise
+        except Spotify23NotConfigured as e:
+            raise HTTPException(503, f"Spotify23 is not configured: {e} "
+                "Set RAPIDAPI_KEY in backend/.env.") from e
+        except Spotify23Error as e:
+            status = e.status if e.status in (400, 401, 403, 404, 429) else 502
+            raise HTTPException(status,
+                                f"Spotify23 request failed: {e}") from e
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+        except Exception as e:
+            raise HTTPException(502, f"Spotify23 request failed: {e}") from e
+
+    @app.get("/api/spotify23/status")
+    def spotify23_status_route():
+        try:
+            return spotify23_client().status()
+        except HTTPException:
+            return {"source": "spotify23", "configured": False,
+                    "available": False,
+                    "reason": "Set RAPIDAPI_KEY in backend/.env."}
+
+    @app.get("/api/spotify23/search")
+    def spotify23_search(
+            q: str = Query(min_length=1, max_length=300),
+            type: str = Query(default="tracks",
+                              pattern="^(tracks|albums|artists|playlists)$"),
+            limit: int = Query(default=20, ge=1, le=50),
+            offset: int = Query(default=0, ge=0, le=1000)):
+        return s23_guard(lambda: spotify23_client().search(
+            q, type=type, limit=limit, offset=offset))
+
+    @app.get("/api/spotify23/track/{track_id}")
+    def spotify23_track(track_id: str = PathParam(pattern=r"^[\w:.-]{1,200}$")):
+        found = s23_guard(lambda: spotify23_client().track(track_id))
+        if not found:
+            raise HTTPException(404, f"No Spotify track {track_id}")
+        return found
+
+    @app.get("/api/spotify23/album/{album_id}")
+    def spotify23_album(album_id: str = PathParam(pattern=r"^[\w:.-]{1,200}$")):
+        found = s23_guard(lambda: spotify23_client().album(album_id))
+        if not found:
+            raise HTTPException(404, f"No Spotify album {album_id}")
+        return found
+
+    @app.get("/api/spotify23/artist/{artist_id}")
+    def spotify23_artist(artist_id: str = PathParam(pattern=r"^[\w:.-]{1,200}$")):
+        found = s23_guard(lambda: spotify23_client().artist(artist_id))
+        if not found:
+            raise HTTPException(404, f"No Spotify artist {artist_id}")
+        return found
+
+    @app.get("/api/spotify23/lyrics/{track_id}")
+    def spotify23_lyrics(track_id: str = PathParam(pattern=r"^[\w:.-]{1,200}$")):
+        return s23_guard(lambda: spotify23_client().lyrics(track_id))
+
+    # ------------------------------ generate ----------------------------- #
+    # Optional MusicAPI.ai AI song generation (app/musicapi.py). Needs
+    # MUSICAPI_KEY; without it status is clear, data routes 503, and
+    # nothing is called upstream. The key never reaches a response.
+    def musicapi_client():
+        client = app.state.musicapi_client_factory()
+        if client is None:
+            raise HTTPException(503, "MusicAPI.ai is not configured. "
+                "Set MUSICAPI_KEY in backend/.env (see backend/README.md).")
+        return client
+
+    def musicapi_guard(fn):
+        try:
+            return fn()
+        except HTTPException:
+            raise
+        except MusicAPINotConfigured as e:
+            raise HTTPException(503, f"MusicAPI.ai is not configured: "
+                f"{_redact(e)} Set MUSICAPI_KEY in backend/.env.") from e
+        except MusicAPIError as e:
+            # Auth / credits / rate-limit pass through so clients can
+            # react; anything else upstream is a 502.
+            status = e.status if e.status in (401, 402, 429) else 502
+            raise HTTPException(status, "MusicAPI.ai request failed: "
+                                f"{_redact(e)}") from e
+        except ValueError as e:
+            raise HTTPException(422, _redact(e)) from e
+        except Exception as e:
+            raise HTTPException(502, "MusicAPI.ai request failed: "
+                                f"{_redact(e)}") from e
+
+    @app.get("/api/generate/status")
+    def generate_status():
+        try:
+            client = musicapi_client()
+        except HTTPException:
+            return {"source": "musicapi", "configured": False,
+                    "available": False,
+                    "reason": "Set MUSICAPI_KEY in backend/.env."}
+        status = client.status()
+        return {"source": "musicapi",
+                "configured": bool(status.get("configured")),
+                "available": bool(status.get("available")),
+                "reason": status.get("reason")}
+
+    @app.post("/api/generate")
+    def generate_create(body: GenerateBody):
+        """Start a generation -> {taskId, status}.
+
+        Description mode by default (prompt describes the song);
+        custom mode (prompt is the lyrics) when customMode is true or
+        both title and tags are given. Poll GET /api/generate/{taskId}.
+        """
+        return musicapi_guard(lambda: musicapi_client().create(
+            body.prompt, tags=body.tags, title=body.title,
+            custom_mode=body.customMode, mv=body.mv))
+
+    @app.get("/api/generate/{task_id}")
+    def generate_task(task_id: str = PathParam(
+            pattern=r"^[A-Za-z0-9._:-]{1,200}$")):
+        """Poll a generation -> {taskId, status, songs, error} with
+        status pending | running | succeeded | failed."""
+        return musicapi_guard(lambda: musicapi_client().task(task_id))
 
     # -------------------- auth (deprecated: Google) ---------------------- #
     @app.get("/api/auth/status", deprecated=True)

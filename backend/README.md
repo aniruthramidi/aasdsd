@@ -13,6 +13,38 @@ stays with the official YouTube embed in the app.
 Lyrics chain: **Verome → LRCLIB → LrcApi** (`https://api.lrc.cx/lyrics?title=&artist=`,
 plain synced LRC; `LRCAPI_BASE_URL` overrides) → YouTube Music timed lyrics.
 
+MusicBrainz metadata (`/api/musicbrainz/*`, `app/musicbrainz.py`) needs no
+key: search, artist/release/recording lookups by MBID, and a best-effort
+`enrich?artist=&album=&track=` best-match (artist `verified` when score
+≥ 90 and the name matches closely; upstream failure returns 200 with nulls
++ `error`, never 500). Upstream calls send an identifying User-Agent, are
+rate-limited to ≥ 1.1s apart process-wide, cached in memory for 6h, and
+honour 503 `Retry-After` (capped).
+
+Optional Spotify23 RapidAPI metadata/search/lyrics (`/api/spotify23/*`,
+`app/spotify23.py`, host `spotify23.p.rapidapi.com`) needs `RAPIDAPI_KEY`
+in `backend/.env` / Vercel env; without it `/api/spotify23/status` says
+so and data routes return a clear 503. Download/stream endpoints are
+never called (hard-blocked in the client).
+
+Optional MusicAPI.ai AI song generation (`/api/generate/*`,
+`app/musicapi.py`, Sonic API at `https://api.musicapi.ai`) needs
+`MUSICAPI_KEY` in `backend/.env` / Vercel env; without it
+`/api/generate/status` says so, create/poll return a clear 503, and
+nothing is called upstream (the key is only ever sent as a Bearer
+header and never appears in responses). `POST /api/generate`
+`{prompt, tags?, title?, customMode?, mv?}` starts a generation and
+returns `{taskId, status}`: by default `prompt` is a song description
+(`gpt_description_prompt`, MusicAPI writes the lyrics); when
+`customMode` is true **or** both `title` and `tags` are given,
+`prompt` is treated as the lyrics (custom mode). `mv` defaults to
+`sonic-v5` (allow-list: `sonic-v3-5`, `sonic-v4`, `sonic-v4-5`,
+`sonic-v4-5-plus`, `sonic-v5`). Poll `GET /api/generate/{taskId}` for
+`{taskId, status: pending|running|succeeded|failed, songs:
+[{id, title, audioUrl, imageUrl, durationSeconds, tags, lyrics}],
+error}`. Upstream 401/402/429 pass through; other upstream failures
+are 502.
+
 Discord linking uses OAuth2 `identify` (below). Tokens (Discord, and the
 deprecated Google ones) are stored server-side only
 (`backend/data/sessions.json`, gitignored, `0600`) and never sent to the
@@ -91,7 +123,14 @@ Public (no key, no login):
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/health` | status + Verome/Discord/Google(deprecated) config |
+| GET | `/api/health` | status + Verome/Discord/MusicBrainz/Spotify23/MusicAPI/Google(deprecated) config (`musicapiConfigured`, …) |
+| GET | `/api/musicbrainz/search?q=&type=artist\|release\|recording\|release-group&limit=1..25` | normalized MusicBrainz search (`{query,type,source,results}`) |
+| GET | `/api/musicbrainz/artist/{mbid}` · `/artist?name=` · `/release/{mbid}` · `/recording/{mbid}` | normalized entity (genres/tags, life span/aliases, credits); 404 when unknown |
+| GET | `/api/musicbrainz/enrich?artist=&album=&track=` | best-match `{source,artist,release,recording,error}`; at least one param; best-effort 200 |
+| GET | `/api/spotify23/status` · `/search?q=&type=tracks\|albums\|artists\|playlists` · `/track/{id}` · `/album/{id}` · `/artist/{id}` · `/lyrics/{trackId}` | optional RapidAPI metadata/search/lyrics; needs `RAPIDAPI_KEY`, clear 503 without it; no download/stream |
+| GET | `/api/generate/status` | `{source:"musicapi", configured, available, reason}` |
+| POST | `/api/generate` | `{prompt, tags?, title?, customMode?, mv?}` → `{taskId, status}`; description mode unless `customMode` or title+tags (prompt = lyrics); needs `MUSICAPI_KEY`, clear 503 without it |
+| GET | `/api/generate/{taskId}` | poll → `{taskId, status, songs:[{id,title,audioUrl,imageUrl,durationSeconds,tags,lyrics}], error}` |
 | GET | `/api/search?q=&filter=songs\|albums\|artists\|playlists&limit=` | normalized results |
 | GET | `/api/songs/{videoId}` | song details |
 | GET | `/api/lyrics/{videoId}?title=&artist=&album=&durationSeconds=` | `{available, synced, lyrics, lines:[{timeMs,text}], source}` — Verome → LRCLIB → LrcApi → YT timed, honest `available:false` |

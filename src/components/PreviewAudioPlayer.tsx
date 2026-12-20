@@ -4,10 +4,13 @@ import { findPreview } from '@/services/preview';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 
 /**
- * Headless legal 30s-preview audio (iTunes previewUrl via expo-audio).
- * Mounted once at root. This is the DEFAULT playback (square artwork, no
- * YouTube video screen); the visible official embed only appears when
- * the user taps 'Full song' (playbackMode === 'youtube').
+ * Headless expo-audio playback, mounted once at root. Two sources:
+ * - 'preview' mode: legal 30s iTunes preview for YouTube tracks (the
+ *   DEFAULT; square artwork, no video screen — the visible official
+ *   embed only appears on 'Full song', playbackMode === 'youtube').
+ * - 'generated' mode: the full audio_url of an AI-generated song.
+ * Both drive the shared player store, so mini-player / player-screen
+ * play, pause, seek, volume and skip work the same for either.
  */
 export function PreviewAudioPlayer() {
   const player = useAudioPlayer(null);
@@ -31,10 +34,14 @@ export function PreviewAudioPlayer() {
     player.volume = usePlayerStore.getState().volume;
   }, [player]);
 
-  // Load preview for each new track in preview mode.
+  // Load audio for each new track in an expo-audio mode.
   useEffect(() => {
-    if (!currentTrack || currentTrack.source !== 'youtube') return;
-    if (playbackMode !== 'preview') {
+    if (!currentTrack) {
+      player.pause();
+      loadedForRef.current = '';
+      return;
+    }
+    if (playbackMode === 'youtube') {
       player.pause();
       loadedForRef.current = '';
       return;
@@ -42,6 +49,20 @@ export function PreviewAudioPlayer() {
     const key = `${currentTrack.id}-${playbackNonce}`;
     if (loadedForRef.current === key) return;
     loadedForRef.current = key;
+    if (currentTrack.source === 'generated') {
+      const store = usePlayerStore.getState();
+      if (!currentTrack.audioUrl) {
+        store.setPreviewState('unavailable', null);
+        store.setPlaybackError('This AI song has no audio URL to play.');
+        return;
+      }
+      store.setPreviewState('ready', null);
+      player.replace({ uri: currentTrack.audioUrl });
+      // Volume is (re)applied by the play/pause sync effect on load.
+      if (usePlayerStore.getState().isPlaying) player.play();
+      return;
+    }
+    if (currentTrack.source !== 'youtube') return;
     const store = usePlayerStore.getState();
     store.setPreviewState('loading', null);
     let cancelled = false;
@@ -71,11 +92,16 @@ export function PreviewAudioPlayer() {
 
   // Play/pause sync.
   useEffect(() => {
-    if (playbackMode !== 'preview' || !currentTrack) return;
+    if (playbackMode === 'youtube' || !currentTrack) return;
     if (isPlaying) {
       // eslint-disable-next-line react-hooks/immutability
       player.volume = usePlayerStore.getState().volume;
-      player.play();
+      if (status.didJustFinish) {
+        // Replay from the top instead of sitting at the end.
+        void player.seekTo(0).then(() => player.play()).catch(() => {});
+      } else {
+        player.play();
+      }
     } else {
       player.pause();
     }
@@ -88,16 +114,22 @@ export function PreviewAudioPlayer() {
     player.volume = volume;
   }, [player, volume]);
 
-  // Seek sync (preview timeline).
+  // Seek sync (expo-audio timeline).
   useEffect(() => {
-    if (seekNonce === 0 || playbackMode !== 'preview') return;
+    if (seekNonce === 0 || playbackMode === 'youtube') return;
     void player.seekTo(seekTargetMs / 1000).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seekNonce]);
 
   // Position + finish.
   useEffect(() => {
-    if (playbackMode !== 'preview') return;
+    if (playbackMode === 'youtube') return;
+    if (status.error && usePlayerStore.getState().currentTrack?.source === 'generated') {
+      usePlayerStore.getState().setPlaybackError(
+        'Could not play this AI song — its audio link may have expired. Generate or save it again.',
+      );
+      return;
+    }
     if (status.didJustFinish) {
       usePlayerStore.getState().handleEmbedEnded();
       return;
@@ -111,7 +143,7 @@ export function PreviewAudioPlayer() {
         );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status.currentTime, status.didJustFinish, status.isLoaded, playbackMode]);
+  }, [status.currentTime, status.didJustFinish, status.isLoaded, status.error, playbackMode]);
 
   return null;
 }

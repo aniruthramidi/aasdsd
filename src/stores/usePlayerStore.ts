@@ -16,13 +16,14 @@ interface PlayerState {
   playbackNonce: number;
   seekNonce: number;
   seekTargetMs: number;
-  playbackMode: 'preview' | 'youtube';
+  /** preview = 30s iTunes preview, youtube = visible embed, generated = full AI audio_url. */
+  playbackMode: 'preview' | 'youtube' | 'generated';
   previewStatus: 'idle' | 'loading' | 'ready' | 'unavailable';
   previewArtworkUrl: string | null;
   previewDurationMs: number;
   volume: number;
   setVolume: (volume: number) => void;
-  setPlaybackMode: (mode: 'preview' | 'youtube', options?: { resetPosition?: boolean }) => void;
+  setPlaybackMode: (mode: 'preview' | 'youtube' | 'generated', options?: { resetPosition?: boolean }) => void;
   setPreviewState: (status: PlayerState['previewStatus'], artworkUrl: string | null) => void;
   playTrack: (track: Track, contextQueue?: Track[]) => void;
   togglePlayPause: () => void;
@@ -53,8 +54,16 @@ function persistVolume(volume: number) {
 export const NO_AUDIO =
   'This track has no playable source. Search YouTube Music for a real track.';
 
+/** YouTube tracks play via preview/embed; generated tracks via audioUrl. */
+export function isPlayableTrack(track: Track | null | undefined): boolean {
+  if (!track) return false;
+  if (track.source === 'youtube') return true;
+  return track.source === 'generated' && Boolean(track.audioUrl);
+}
+
 function trackPatch(track: Track) {
-  const playable = track.source === 'youtube';
+  const playable = isPlayableTrack(track);
+  const generated = track.source === 'generated';
   return {
     currentTrack: track,
     positionMs: 0,
@@ -62,10 +71,11 @@ function trackPatch(track: Track) {
     playbackError: playable ? null : NO_AUDIO,
     // No YouTube video screen by default: square artwork + 30s preview.
     // 'youtube' (visible embed) only when user taps 'Full song'.
-    playbackMode: 'preview' as const,
-    previewStatus: 'idle' as const,
+    // Generated songs play their full audio_url headlessly instead.
+    playbackMode: generated ? ('generated' as const) : ('preview' as const),
+    previewStatus: generated && playable ? ('ready' as const) : ('idle' as const),
     previewArtworkUrl: null,
-    previewDurationMs: 30000,
+    previewDurationMs: generated ? track.durationMs : 30000,
   };
 }
 
@@ -111,7 +121,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   togglePlayPause: () => {
     const { currentTrack, isPlaying } = get();
     if (!currentTrack) return;
-    if (currentTrack.source !== 'youtube') {
+    if (!isPlayableTrack(currentTrack)) {
       set({ isPlaying: false, playbackError: NO_AUDIO });
       return;
     }
@@ -209,6 +219,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       isPlaying: false,
       positionMs: 0,
       playbackError: null,
+      playbackMode: 'preview',
+      previewStatus: 'idle',
+      previewArtworkUrl: null,
     }),
 
   setPlayerExpanded: (expanded) => set({ playerExpanded: expanded }),
@@ -217,18 +230,22 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       ? { playbackError: message, ...(options?.keepPlaying ? {} : { isPlaying: false }) }
       : { playbackError: null }),
   setPlayingFromEmbed: (playing) => set({ isPlaying: playing }),
-  setPlaybackMode: (mode, options) =>
+  setPlaybackMode: (mode, options) => {
+    // Generated songs only have the one (full-audio) mode; never let a
+    // stray preview/youtube switch strand them without a player.
+    if (get().currentTrack?.source === 'generated' && mode !== 'generated') return;
     set({
       playbackMode: mode,
       ...(options?.resetPosition === false ? {} : { positionMs: 0 }),
       playbackError: null,
       isPlaying: true,
-    }),
+    });
+  },
   setPreviewState: (previewStatus, previewArtworkUrl) =>
     set({ previewStatus, previewArtworkUrl }),
   setPositionFromEmbed: (positionMs, durationMs) => {
     const { currentTrack, playbackMode } = get();
-    if (!currentTrack || currentTrack.source !== 'youtube') return;
+    if (!currentTrack || !isPlayableTrack(currentTrack)) return;
     if (playbackMode === 'preview') {
       set({
         positionMs,

@@ -16,6 +16,8 @@ interface PersistedLibrary {
   likedTrackIds: string[];
   playlists: Playlist[];
   recentTrackIds: string[];
+  /** Saved AI-generated songs, newest first. */
+  generatedTrackIds?: string[];
   /** Track details for liked/playlist/recent ids, so they render offline. */
   tracks: Track[];
 }
@@ -24,6 +26,8 @@ interface LibraryState {
   likedTrackIds: string[];
   playlists: Playlist[];
   recentTrackIds: string[];
+  /** Saved AI-generated songs (ids into remoteTracksById), newest first. */
+  generatedTrackIds: string[];
   /** Catalogue playlists/tracks seen this session, for detail screens. */
   remotePlaylists: Playlist[];
   remoteTracksById: Record<string, Track>;
@@ -33,6 +37,9 @@ interface LibraryState {
   hydrate: () => Promise<void>;
   toggleLike: (track: Track | string) => void;
   isLiked: (trackId: string) => boolean;
+  /** Save an AI-generated song to the Library's AI Songs list (persisted). */
+  saveGeneratedTrack: (track: Track) => void;
+  removeGeneratedTrack: (trackId: string) => void;
   recordPlayed: (trackId: string) => void;
   createPlaylist: (title: string, description?: string) => Playlist;
   addTrackToPlaylist: (playlistId: string, trackId: string) => void;
@@ -65,6 +72,7 @@ function schedulePersist(): void {
     const neededIds = new Set<string>([
       ...state.likedTrackIds,
       ...state.recentTrackIds,
+      ...state.generatedTrackIds,
       ...state.playlists.flatMap((pl) => pl.trackIds),
     ]);
     const tracks = [...neededIds]
@@ -75,6 +83,7 @@ function schedulePersist(): void {
       likedTrackIds: state.likedTrackIds,
       playlists: state.playlists.filter((pl) => !pl.isSystem),
       recentTrackIds: state.recentTrackIds,
+      generatedTrackIds: state.generatedTrackIds,
       tracks,
     };
     void setSecureItem(LIBRARY_KEY, JSON.stringify(payload)).catch(() => {});
@@ -96,6 +105,7 @@ function parsePersisted(raw: string | null): PersistedLibrary | null {
           )
         : [],
       recentTrackIds: strings(parsed.recentTrackIds),
+      generatedTrackIds: strings(parsed.generatedTrackIds),
       tracks: Array.isArray(parsed.tracks)
         ? parsed.tracks.filter(
             (track): track is Track =>
@@ -112,6 +122,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   likedTrackIds: [],
   playlists: [],
   recentTrackIds: [],
+  generatedTrackIds: [],
   remotePlaylists: [],
   remoteTracksById: {},
 
@@ -140,6 +151,12 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
               recentTrackIds: state.recentTrackIds.length > 0
                 ? state.recentTrackIds
                 : saved.recentTrackIds,
+              generatedTrackIds: [
+                ...state.generatedTrackIds,
+                ...(saved.generatedTrackIds ?? []).filter(
+                  (id) => !state.generatedTrackIds.includes(id),
+                ),
+              ],
               remoteTracksById,
             };
           });
@@ -174,6 +191,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const state = get();
     const needed = new Set([
       ...state.likedTrackIds,
+      ...state.generatedTrackIds,
       ...state.playlists.flatMap((pl) => pl.trackIds),
     ]);
     if (tracks.some((track) => needed.has(track.id))) schedulePersist();
@@ -198,6 +216,26 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   isLiked: (trackId) => get().likedTrackIds.includes(trackId),
+
+  saveGeneratedTrack: (track) => {
+    set((state) => ({
+      generatedTrackIds: [
+        track.id,
+        ...state.generatedTrackIds.filter((id) => id !== track.id),
+      ],
+      // Cache the track itself (incl. audioUrl) so AI Songs renders
+      // and plays after a restart without re-generating.
+      remoteTracksById: { ...state.remoteTracksById, [track.id]: track },
+    }));
+    schedulePersist();
+  },
+
+  removeGeneratedTrack: (trackId) => {
+    set((state) => ({
+      generatedTrackIds: state.generatedTrackIds.filter((id) => id !== trackId),
+    }));
+    schedulePersist();
+  },
 
   recordPlayed: (trackId) => {
     set((state) => {
@@ -267,6 +305,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       likedTrackIds: [],
       playlists: [],
       recentTrackIds: [],
+      generatedTrackIds: [],
     });
     schedulePersist();
   },

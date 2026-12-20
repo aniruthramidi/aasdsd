@@ -21,7 +21,12 @@ export interface Track {
   bpm: number;
   artwork: ArtworkPalette;
   thumbnailUrl?: string;
-  source?: 'youtube';
+  source?: 'youtube' | 'generated';
+  /** Direct full-audio URL for AI-generated songs (expo-audio). */
+  audioUrl?: string;
+  /** Generated lyrics / style tags, when the backend returns them. */
+  lyrics?: string;
+  tags?: string;
 }
 
 export interface Album {
