@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Merged with the Info.plist Xcode generates from build settings
+  (GENERATE_INFOPLIST_FILE = YES + INFOPLIST_FILE pointing here), so this
+  file only carries the keys build settings can't express:
+
+  - SpotifyClientID: the PUBLIC client ID from your Spotify Developer
+    app (https://developer.spotify.com/dashboard). Replace the
+    placeholder below to enable Connect Spotify. Never put the client
+    SECRET here — PKCE doesn't need it. While this is still the
+    placeholder, the app runs normally and Profile shows setup steps.
+  - CFBundleURLTypes: the `tunely` scheme Spotify redirects back to
+    (tunely://spotify-callback). Register that exact URI, with no
+    trailing slash, in the Spotify app's Redirect URIs.
+-->
+<plist version="1.0">
+<dict>
+	<key>SpotifyClientID</key>
+	<string>YOUR_SPOTIFY_CLIENT_ID</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.tunely.callback</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tunely</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

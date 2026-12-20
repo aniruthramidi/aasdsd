@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getSecureItem, setSecureItem } from '@/services/storage';
 import type { ArtworkPalette, Playlist, Track } from '@/types/music';
 
 const CUSTOM_ARTWORKS: ArtworkPalette[] = [
@@ -8,17 +9,29 @@ const CUSTOM_ARTWORKS: ArtworkPalette[] = [
   { primary: '#4A1942', secondary: '#FF758F', glow: '#C83E4D', icon: 'sparkles' },
 ];
 
+const LIBRARY_KEY = 'tunely.library.v1';
+const MAX_PERSISTED_TRACKS = 400;
+
+interface PersistedLibrary {
+  likedTrackIds: string[];
+  playlists: Playlist[];
+  recentTrackIds: string[];
+  /** Track details for liked/playlist/recent ids, so they render offline. */
+  tracks: Track[];
+}
+
 interface LibraryState {
   likedTrackIds: string[];
   playlists: Playlist[];
   recentTrackIds: string[];
-  /** YouTube playlists/tracks seen this session, for detail screens. */
+  /** Catalogue playlists/tracks seen this session, for detail screens. */
   remotePlaylists: Playlist[];
   remoteTracksById: Record<string, Track>;
   cacheRemotePlaylists: (playlists: Playlist[]) => void;
   cacheRemoteTracks: (tracks: Track[]) => void;
 
-  toggleLike: (trackId: string) => void;
+  hydrate: () => Promise<void>;
+  toggleLike: (track: Track | string) => void;
   isLiked: (trackId: string) => boolean;
   recordPlayed: (trackId: string) => void;
   createPlaylist: (title: string, description?: string) => Playlist;
@@ -27,12 +40,119 @@ interface LibraryState {
   resetLibrary: () => void;
 }
 
+let hydrated = false;
+let hydratePromise: Promise<void> | null = null;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let persistPending = false;
+let resetBeforeHydrate = false;
+
+/**
+ * The library is local-only (no YouTube account), so persist it
+ * on-device: playlists, likes, recents, and the track details needed
+ * to render them after a restart.
+ */
+function schedulePersist(): void {
+  if (!hydrated) {
+    // Mutations before hydration finishes are merged in hydrate(),
+    // which then persists the merged result.
+    persistPending = true;
+    return;
+  }
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    const state = useLibraryStore.getState();
+    const neededIds = new Set<string>([
+      ...state.likedTrackIds,
+      ...state.recentTrackIds,
+      ...state.playlists.flatMap((pl) => pl.trackIds),
+    ]);
+    const tracks = [...neededIds]
+      .map((id) => state.remoteTracksById[id])
+      .filter((track): track is Track => Boolean(track))
+      .slice(0, MAX_PERSISTED_TRACKS);
+    const payload: PersistedLibrary = {
+      likedTrackIds: state.likedTrackIds,
+      playlists: state.playlists.filter((pl) => !pl.isSystem),
+      recentTrackIds: state.recentTrackIds,
+      tracks,
+    };
+    void setSecureItem(LIBRARY_KEY, JSON.stringify(payload)).catch(() => {});
+  }, 300);
+}
+
+function parsePersisted(raw: string | null): PersistedLibrary | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<PersistedLibrary>;
+    const strings = (value: unknown): string[] =>
+      Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+    return {
+      likedTrackIds: strings(parsed.likedTrackIds),
+      playlists: Array.isArray(parsed.playlists)
+        ? parsed.playlists.filter(
+            (pl): pl is Playlist =>
+              Boolean(pl) && typeof pl.id === 'string' && Array.isArray(pl.trackIds),
+          )
+        : [],
+      recentTrackIds: strings(parsed.recentTrackIds),
+      tracks: Array.isArray(parsed.tracks)
+        ? parsed.tracks.filter(
+            (track): track is Track =>
+              Boolean(track) && typeof track.id === 'string' && typeof track.title === 'string',
+          )
+        : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
 export const useLibraryStore = create<LibraryState>((set, get) => ({
   likedTrackIds: [],
   playlists: [],
   recentTrackIds: [],
   remotePlaylists: [],
   remoteTracksById: {},
+
+  hydrate: () => {
+    if (!hydratePromise) {
+      hydratePromise = (async () => {
+        const saved = parsePersisted(await getSecureItem(LIBRARY_KEY).catch(() => null));
+        if (saved && !resetBeforeHydrate) {
+          set((state) => {
+            // Merge (current session wins) so anything created/liked
+            // before hydration finished is not lost.
+            const playlistIds = new Set(state.playlists.map((pl) => pl.id));
+            const remoteTracksById = { ...state.remoteTracksById };
+            saved.tracks.forEach((track) => {
+              if (!remoteTracksById[track.id]) remoteTracksById[track.id] = track;
+            });
+            return {
+              likedTrackIds: [
+                ...state.likedTrackIds,
+                ...saved.likedTrackIds.filter((id) => !state.likedTrackIds.includes(id)),
+              ],
+              playlists: [
+                ...state.playlists,
+                ...saved.playlists.filter((pl) => !playlistIds.has(pl.id)),
+              ],
+              recentTrackIds: state.recentTrackIds.length > 0
+                ? state.recentTrackIds
+                : saved.recentTrackIds,
+              remoteTracksById,
+            };
+          });
+        }
+        hydrated = true;
+        if (persistPending) {
+          persistPending = false;
+          schedulePersist();
+        }
+      })();
+    }
+    return hydratePromise;
+  },
 
   cacheRemotePlaylists: (incoming) => {
     set((state) => {
@@ -49,17 +169,32 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       tracks.forEach((t) => { next[t.id] = t; });
       return { remoteTracksById: next };
     });
+    // Persist only when a cached track belongs to the local library,
+    // so browsing/search caching does not churn storage.
+    const state = get();
+    const needed = new Set([
+      ...state.likedTrackIds,
+      ...state.playlists.flatMap((pl) => pl.trackIds),
+    ]);
+    if (tracks.some((track) => needed.has(track.id))) schedulePersist();
   },
 
-  toggleLike: (trackId) => {
+  toggleLike: (track) => {
+    const trackId = typeof track === 'string' ? track : track.id;
     set((state) => {
       const exists = state.likedTrackIds.includes(trackId);
       return {
         likedTrackIds: exists
           ? state.likedTrackIds.filter((id) => id !== trackId)
           : [trackId, ...state.likedTrackIds],
+        // Cache the track itself so Liked renders even if it was
+        // never played or queued this session.
+        remoteTracksById: typeof track === 'string'
+          ? state.remoteTracksById
+          : { ...state.remoteTracksById, [track.id]: track },
       };
     });
+    schedulePersist();
   },
 
   isLiked: (trackId) => get().likedTrackIds.includes(trackId),
@@ -69,6 +204,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       const next = [trackId, ...state.recentTrackIds.filter((id) => id !== trackId)];
       return { recentTrackIds: next.slice(0, 12) };
     });
+    schedulePersist();
   },
 
   createPlaylist: (rawTitle, rawDescription) => {
@@ -90,6 +226,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set((state) => ({
       playlists: [newPlaylist, ...state.playlists],
     }));
+    schedulePersist();
 
     return newPlaylist;
   },
@@ -107,6 +244,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         };
       }),
     }));
+    schedulePersist();
   },
 
   removeTrackFromPlaylist: (playlistId, trackId) => {
@@ -120,13 +258,16 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         };
       }),
     }));
+    schedulePersist();
   },
 
   resetLibrary: () => {
+    if (!hydrated) resetBeforeHydrate = true;
     set({
       likedTrackIds: [],
       playlists: [],
       recentTrackIds: [],
     });
+    schedulePersist();
   },
 }));

@@ -94,8 +94,8 @@ export default function LoginScreen() {
         </Animated.View>
 
         <Animated.View entering={FadeInDown.delay(140).duration(500)} style={styles.featureList}>
-          <FeaturePill icon="shield-checkmark" label="YouTube Music search & library" />
-          <FeaturePill icon="flash" label="Link your YouTube account for playlists" />
+          <FeaturePill icon="shield-checkmark" label="YouTube Music search & playback" />
+          <FeaturePill icon="flash" label="Local playlists & Discord Rich Presence" />
           <FeaturePill icon="disc" label="Mini-player, queue & liked songs" />
         </Animated.View>
 

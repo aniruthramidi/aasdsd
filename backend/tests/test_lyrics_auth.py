@@ -27,7 +27,8 @@ class FakePublic:
     def search(self, q, filter=None, limit=20):
         if filter == "albums":
             return [{"resultType": "album", "browseId": f"MPRE-{q[:4]}",
-                     "title": f"{q} album", "year": "2026"}]
+                     "title": f"{q} album", "year": "2026",
+                     "artists": [{"id": "UC1", "name": "Artist One"}]}]
         if filter == "playlists":
             return [{"resultType": "playlist", "playlistId": f"PL-{q[:4]}",
                      "title": f"{q} playlist", "count": "20"}]
@@ -50,6 +51,8 @@ class BrokenPublic(FakePublic):
 
 def make_client(tmp_path, public=None, lrclib=None, oauth=None):
     app = create_app(data_dir=tmp_path)
+    app.state.verome_client_factory = lambda: None  # offline: ytmusicapi path
+    app.state.lrcapi_fetcher = lambda *a: None
     app.state.public_client_factory = lambda: public or FakePublic()
     app.state.lrclib_fetcher = lrclib or (lambda *a: None)
     if oauth is not None:
@@ -216,8 +219,9 @@ def test_movie_hits_sections(tmp_path):
     data = c.get("/api/movie-hits").json()
     assert [s["language"] for s in data["sections"]] == ["Bollywood", "Telugu", "Tamil"]
     assert data["month"] and data["year"]
-    assert all(s["albums"] and s["playlists"] for s in data["sections"])
-    assert data["albums"] and data["playlists"]
+    # official artist albums only; playlists key kept for shape compat
+    assert all(s["albums"] and s["playlists"] == [] for s in data["sections"])
+    assert data["albums"] and data["playlists"] == []
     only = c.get("/api/movie-hits", params={"language": "telugu"}).json()
     assert [s["language"] for s in only["sections"]] == ["Telugu"]
 

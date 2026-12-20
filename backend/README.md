@@ -1,14 +1,26 @@
-# Tunely backend — YouTube Music via ytmusicapi
+# Tunely backend — Verome-API primary, ytmusicapi fallback, Discord
 
-FastAPI service wrapping [sigma67/ytmusicapi](https://github.com/sigma67/ytmusicapi)
-so the Tunely Expo app (and the built-in web tester) can search YouTube Music
-and, after a user links their Google account, read/manage their library.
+FastAPI service for the Tunely Expo app (and the built-in web tester).
+Public music data comes from a [Verome-API](https://github.com/Kirazul/Verome-API)
+instance first (`VEROME_API_URL`, default `https://verome-api.deno.dev`;
+set `off` to disable) and falls back to
+[sigma67/ytmusicapi](https://github.com/sigma67/ytmusicapi) whenever
+Verome is unreachable or returns nothing usable. Responses are normalized
+to one shape either way (`source: "verome" | "ytmusicapi"` where relevant).
+Verome's `/api/stream` and `/api/proxy` are **never** called — playback
+stays with the official YouTube embed in the app.
 
-**No API key is needed for public search** — ytmusicapi talks to YouTube
-Music's internal API. Account linking uses Google OAuth (device flow); that
-needs *your own* Google OAuth client (below). Tokens are stored server-side
-only (`backend/data/sessions.json`, gitignored, `0600`) and never sent to
-the app/browser — clients just hold an HttpOnly session cookie.
+Lyrics chain: **Verome → LRCLIB → LrcApi** (`https://api.lrc.cx/lyrics?title=&artist=`,
+plain synced LRC; `LRCAPI_BASE_URL` overrides) → YouTube Music timed lyrics.
+
+Discord linking uses OAuth2 `identify` (below). Tokens (Discord, and the
+deprecated Google ones) are stored server-side only
+(`backend/data/sessions.json`, gitignored, `0600`) and never sent to the
+app/browser — clients just hold an HttpOnly session cookie.
+
+> **Deprecated:** Google/YouTube account linking (`/api/auth/*`,
+> `/api/library/*`) still works but the app no longer uses it. It is
+> marked deprecated in OpenAPI (`/docs`); do not build on it.
 
 ## Run
 
@@ -16,7 +28,7 @@ the app/browser — clients just hold an HttpOnly session cookie.
 cd backend
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env        # fill in GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET
+cp .env.example .env        # optional: VEROME_API_URL / DISCORD_* (see below)
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
@@ -24,14 +36,39 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
   my playlists/liked, create playlist, like buttons, raw JSON)
 - API docs: <http://localhost:8000/docs> · Health: `/api/health`
 - Tests: `pip install -r requirements-dev.txt && python -m pytest -q`
-  (mocked ytmusicapi — no network/account needed)
+  (mocked Verome/ytmusicapi/Discord/LrcApi — no network/account needed)
 
 Point the app at it: set `EXPO_PUBLIC_API_URL=http://<your-LAN-IP>:8000`
 in the repo-root `.env` (localhost only works on web/simulator), then
 `npx expo start`. Unset = the default hosted backend
 `https://tunely-henna.vercel.app` (editable in Profile → Backend).
 
-## Google Cloud setup (one time, for account linking)
+## Discord setup (one time, for account linking + presence)
+
+1. <https://discord.com/developers/applications> → New Application.
+2. **OAuth2 → Redirects** → add your backend callback exactly, e.g.
+   `https://tunely-henna.vercel.app/api/discord/callback`
+   (local: `http://localhost:8000/api/discord/callback`).
+3. Put the client ID/secret + that redirect URI in `backend/.env` as
+   `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` / `DISCORD_REDIRECT_URI`.
+   **Never commit `.env` or paste the secret in chat.** Without them,
+   `/api/discord/start` and `/api/discord/callback` return a clear 503
+   (`/api/discord/status` reports `configured: false`).
+
+Linking flow: `GET /api/discord/start` returns `{authUrl, state}`; open
+`authUrl` (scope `identify`), approve, Discord redirects to the callback,
+then poll `GET /api/discord/status?state=<state>` (the signed state finds
+your session even though the redirect lands in a browser without the
+app's cookie). Presence: `POST /api/discord/presence` with now-playing
+`{title, artist, album, thumbnailUrl, durationSeconds, positionSeconds,
+isPlaying}` stores it per session and returns the Discord activity
+payload (`Listening to Tunely`, details=song, state=artist, timestamps,
+`assets.large_image`=album art) for the client to apply via RPC/gateway —
+Discord does not let a server set presence from an `identify` token.
+`{isPlaying: false}` clears it. The presence builder works even before
+linking/configuring Discord.
+
+## Google Cloud setup (deprecated — YouTube account linking)
 
 1. <https://console.cloud.google.com/> → create/select a project.
 2. **APIs & Services → Library** → enable **YouTube Data API v3**.
@@ -54,10 +91,10 @@ Public (no key, no login):
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/health` | status + whether Google linking is configured |
+| GET | `/api/health` | status + Verome/Discord/Google(deprecated) config |
 | GET | `/api/search?q=&filter=songs\|albums\|artists\|playlists&limit=` | normalized results |
 | GET | `/api/songs/{videoId}` | song details |
-| GET | `/api/lyrics/{videoId}?title=&artist=&album=&durationSeconds=` | `{available, synced, lyrics, lines:[{timeMs,text}], source}` — YouTube Music timed lyrics, LRCLIB fallback, honest `available:false` |
+| GET | `/api/lyrics/{videoId}?title=&artist=&album=&durationSeconds=` | `{available, synced, lyrics, lines:[{timeMs,text}], source}` — Verome → LRCLIB → LrcApi → YT timed, honest `available:false` |
 | GET | `/api/featured-albums?limit=` | real albums for Home/Search/Library |
 | GET | `/api/movie-hits?limit=&language=bollywood\|telugu\|tamil` | current-month movie-hit albums/playlists per language (`sections[]` + flat `albums`/`playlists`) |
 | GET | `/api/trending?country=IN` | trending tracks resolved from charts |
@@ -65,9 +102,23 @@ Public (no key, no login):
 | GET | `/api/albums/{browseId}` | album + tracks |
 | GET | `/api/artists/{channelId}` | artist + top songs/albums |
 | GET | `/api/playlists/{playlistId}` | playlist + tracks |
-| GET | `/api/charts?country=ZZ` | charts (raw) |
+| GET | `/api/charts?country=ZZ` | Verome: `{country, sections:[{title,items}], tracks}`; fallback: raw ytmusicapi charts |
+| GET | `/api/radio?videoId=&limit=` | radio mix tracks |
+| GET | `/api/related/{videoId}?limit=` | related tracks |
+| GET | `/api/top/artists?country=&limit=` · `/api/top/tracks?country=&limit=` | top artists/tracks |
 
-Auth (session cookie):
+Discord (session cookie; 503 on start/callback when unconfigured):
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/discord/status?state=` | `{configured, linked, user, presence, nowPlaying}` |
+| GET | `/api/discord/start` | `{authUrl, state}` — OAuth2 `identify` |
+| GET/POST | `/api/discord/callback?code=&state=` | exchange code, link account |
+| POST | `/api/discord/logout` | unlink + clear presence |
+| POST | `/api/discord/presence` | now-playing → stored + activity payload returned |
+| GET | `/api/discord/presence` | stored presence/now-playing |
+
+Auth (session cookie, **deprecated** — Google/YouTube linking):
 
 | Method | Path | Notes |
 |---|---|---|
@@ -76,7 +127,7 @@ Auth (session cookie):
 | POST | `/api/auth/poll` | completes linking after approval |
 | POST | `/api/auth/logout` | deletes stored token |
 
-Library (401 until linked):
+Library (**deprecated**, 401 until Google-linked):
 
 | Method | Path | Notes |
 |---|---|---|

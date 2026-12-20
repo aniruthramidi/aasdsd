@@ -158,3 +158,67 @@ def fetch_lrclib(title: str, artist: Optional[str] = None,
     if isinstance(results, list):
         return select_lrclib_result(results, title, artist, duration_seconds)
     return None
+
+
+# --------------------------------------------------------------------------- #
+# LrcApi (HisAtri/LrcApi public instance) — last-resort fallback.
+# Public API only, no code copied. Verified live 2026-12-20:
+#   GET https://api.lrc.cx/lyrics?title=Shape+of+You&artist=Ed+Sheeran
+#     -> 200 text/plain, synced LRC ("[Verse]\n[00:09.731]The club ...")
+#   unknown track -> 404 {"message": "..."}
+#   /jsonapi?title=&artist= also exists (JSON incl. TTML) but the plain
+#   LRC endpoint is all we need. Override host with LRCAPI_BASE_URL
+#   (set to off/none/empty to disable).
+# --------------------------------------------------------------------------- #
+import os as _os
+
+LRCAPI_DEFAULT_BASE = "https://api.lrc.cx"
+_SECTION_TAG = re.compile(r"^\[[^\]]+\]\s*$")
+
+
+def normalize_lrc_text(text: str, source: str = "LrcApi") -> Optional[dict]:
+    """Raw LRC/plain text -> API lyrics shape, or None."""
+    if not text or not text.strip():
+        return None
+    if text.lstrip().startswith("{"):  # JSON error body, not lyrics
+        return None
+    lines = [line for line in parse_lrc(text) if line["text"]]
+    if lines:
+        return {"available": True, "synced": True,
+                "lyrics": "\n".join(line["text"] for line in lines),
+                "lines": lines, "source": source}
+    plain = "\n".join(raw.strip() for raw in text.splitlines()
+                      if raw.strip() and not _SECTION_TAG.match(raw.strip()))
+    if plain:
+        return {"available": True, "synced": False, "lyrics": plain,
+                "lines": [], "source": source}
+    return None
+
+
+def fetch_lrcapi(title: str, artist: Optional[str] = None,
+                 album: Optional[str] = None,
+                 duration_seconds: Optional[int] = None) -> Optional[dict]:
+    """LrcApi fallback by title/artist. Returns normalized lyrics or None.
+
+    ``album``/``duration_seconds`` are accepted for signature parity with
+    ``fetch_lrclib``; the public endpoint keys on title+artist.
+    """
+    if not title:
+        return None
+    base = _os.getenv("LRCAPI_BASE_URL", LRCAPI_DEFAULT_BASE).strip().rstrip("/")
+    if base.lower() in ("", "off", "none", "disabled"):
+        return None
+    params = {"title": title}
+    if artist:
+        params["artist"] = artist
+    url = f"{base}/lyrics?{urllib.parse.urlencode(params)}"
+    request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT,
+                                                    "Accept": "text/plain"})
+    try:
+        with urllib.request.urlopen(request, timeout=8) as response:
+            text = response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+    return normalize_lrc_text(text)

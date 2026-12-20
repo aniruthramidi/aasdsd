@@ -24,6 +24,25 @@ enum APIError: LocalizedError {
         if case .http(let status, _) = self { return status == 404 }
         return false
     }
+
+    var isMethodNotAllowed: Bool {
+        if case .http(let status, _) = self { return status == 405 }
+        return false
+    }
+}
+
+/// Stops URLSession from following a redirect so the caller can read the
+/// `Location` header itself (used by `discordStartURL()`).
+private final class RedirectBlocker: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
 }
 
 /// Client for the hosted Tunely backend (FastAPI + ytmusicapi).
@@ -57,20 +76,67 @@ struct APIClient {
         return Self.parseTracks(from: json).filter(\.isPlayable)
     }
 
+    /// `GET /api/search?q=…&filter=artists` — onboarding artist picker.
+    /// Artist items come back as `Track`s with `kind == .artist`
+    /// (name in `title`, channel id in `id`); deduped by name so the
+    /// same artist never appears twice in the picker.
+    func searchArtists(query: String, limit: Int = 20) async throws -> [Track] {
+        let json = try await getJSON(path: "/api/search", queryItems: [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "filter", value: "artists"),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ])
+        var seenNames = Set<String>()
+        return Self.parseTracks(from: json).filter { track in
+            track.kind == .artist
+                && seenNames.insert(track.title.lowercased()).inserted
+        }
+    }
+
+    /// Onboarding personalization, sent on every Home request as
+    /// comma-joined `languages` / `artists` params (omitted entirely
+    /// when the user picked nothing / skipped onboarding).
+    private static func personalizationItems(
+        languages: [String],
+        artists: [String]
+    ) -> [URLQueryItem] {
+        var items: [URLQueryItem] = []
+        if !languages.isEmpty {
+            items.append(URLQueryItem(
+                name: "languages", value: languages.joined(separator: ",")
+            ))
+        }
+        if !artists.isEmpty {
+            items.append(URLQueryItem(
+                name: "artists", value: artists.joined(separator: ",")
+            ))
+        }
+        return items
+    }
+
     /// `GET /api/trending?country=IN` → `{ country, tracks: [...] }`
-    func trending(country: String = "IN", limit: Int = 20) async throws -> [Track] {
+    func trending(
+        country: String = "IN",
+        limit: Int = 20,
+        languages: [String] = [],
+        artists: [String] = []
+    ) async throws -> [Track] {
         let json = try await getJSON(path: "/api/trending", queryItems: [
             URLQueryItem(name: "country", value: country),
             URLQueryItem(name: "limit", value: String(limit)),
-        ])
+        ] + Self.personalizationItems(languages: languages, artists: artists))
         return Self.parseTracks(from: json).filter(\.isPlayable)
     }
 
     /// `GET /api/featured-albums` → `{ albums: [...] }`
-    func featuredAlbums(limit: Int = 20) async throws -> [Track] {
+    func featuredAlbums(
+        limit: Int = 20,
+        languages: [String] = [],
+        artists: [String] = []
+    ) async throws -> [Track] {
         let json = try await getJSON(path: "/api/featured-albums", queryItems: [
             URLQueryItem(name: "limit", value: String(limit)),
-        ])
+        ] + Self.personalizationItems(languages: languages, artists: artists))
         return Self.parseTracks(from: json)
     }
 
@@ -84,11 +150,15 @@ struct APIClient {
     /// other list shape (`tracks`, `results`, a bare array, …). Until
     /// the endpoint is deployed everywhere, a 404 falls back to a
     /// movie-hits search so Home is never blank.
-    func movieHits(limit: Int = 20) async throws -> [Track] {
+    func movieHits(
+        limit: Int = 20,
+        languages: [String] = [],
+        artists: [String] = []
+    ) async throws -> [Track] {
         do {
             let json = try await getJSON(path: "/api/movie-hits", queryItems: [
                 URLQueryItem(name: "limit", value: String(min(limit, 12))),
-            ])
+            ] + Self.personalizationItems(languages: languages, artists: artists))
             let items = Self.parseMovieHits(from: json)
             if !items.isEmpty { return Array(items.prefix(limit)) }
         } catch let error as APIError where error.isNotFound {
@@ -173,6 +243,141 @@ struct APIClient {
         return text.isEmpty ? nil : Lyrics(text: text)
     }
 
+    // MARK: - Discord linking & Rich Presence
+    //
+    // Mirrors the Expo app: linking is server-side OAuth (the app only
+    // holds the backend session cookie, never Discord tokens), and the
+    // app reports now-playing to `POST /api/discord/presence`. Actually
+    // *showing* Rich Presence needs the desktop companion in
+    // `discord-presence/` running next to the Discord desktop app — a
+    // phone cannot set Discord presence by itself.
+
+    /// `GET /api/discord/status` → `{ linked, configured, user }`
+    /// (parsed defensively: user nested or flat, avatar URL or CDN hash).
+    func discordStatus() async throws -> DiscordStatus {
+        let json = try await getJSON(path: "/api/discord/status")
+        return Self.parseDiscordStatus(from: json)
+    }
+
+    /// URL the Link button should open: `GET /api/discord/start` either
+    /// redirects to Discord's authorize page or returns JSON `{ url }`.
+    /// URLSession follows redirects, so ask it not to and read the
+    /// `Location` header; if there is none, fall back to the JSON body,
+    /// and finally to the start URL itself (browser follows it).
+    func discordStartURL() async throws -> URL {
+        let startURL = baseURL.appendingPathComponent("api/discord/start")
+        var request = URLRequest(url: startURL)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let delegate = RedirectBlocker()
+        let session = URLSession(
+            configuration: session.configuration, delegate: delegate, delegateQueue: nil
+        )
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            // Can't probe the endpoint — opening it directly still works
+            // for a redirecting backend.
+            return startURL
+        }
+        guard let http = response as? HTTPURLResponse else { return startURL }
+        if (300..<400).contains(http.statusCode),
+           let location = http.value(forHTTPHeaderField: "Location"),
+           let url = URL(string: location, relativeTo: baseURL) {
+            return url.absoluteURL
+        }
+        if (200..<300).contains(http.statusCode),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let nested = json["data"] as? [String: Any]
+            for candidate in [
+                json["url"], json["authorizeUrl"], json["authorizationUrl"],
+                json["redirectUrl"], nested?["url"], nested?["authorizeUrl"],
+            ] {
+                if let string = candidate as? String,
+                   let url = URL(string: string, relativeTo: baseURL) {
+                    return url.absoluteURL
+                }
+            }
+            return startURL
+        }
+        throw APIError.http(status: http.statusCode, detail: Self.detail(from: data))
+    }
+
+    /// `POST /api/discord/unlink` (older backends: `/api/discord/logout`).
+    func discordUnlink() async throws {
+        do {
+            _ = try await requestData(path: "/api/discord/unlink", method: "POST")
+        } catch let error as APIError where error.isNotFound || error.isMethodNotAllowed {
+            _ = try await requestData(path: "/api/discord/logout", method: "POST")
+        }
+    }
+
+    /// Fire-and-forget now-playing report for Rich Presence. Callers
+    /// ignore failures — playback must never wait on Discord.
+    func discordReportPresence(
+        track: Track, isPlaying: Bool, positionSeconds: Double
+    ) async {
+        let payload: [String: Any] = [
+            "trackId": track.id,
+            "title": track.title,
+            "artist": track.artistDisplay,
+            "album": track.albumTitle ?? NSNull(),
+            "thumbnailUrl": track.thumbnailURL?.absoluteString ?? NSNull(),
+            "isPlaying": isPlaying,
+            "positionMs": max(0, Int(positionSeconds * 1000)),
+            "durationMs": max(0, (track.durationSeconds ?? 0) * 1000),
+        ]
+        _ = try? await requestData(
+            path: "/api/discord/presence", method: "POST", jsonBody: payload
+        )
+    }
+
+    static func parseDiscordStatus(from json: Any) -> DiscordStatus {
+        guard let root = json as? [String: Any] else { return DiscordStatus() }
+        let body = (root["data"] as? [String: Any]) ?? root
+        let nested = ["user", "discord", "account", "profile"]
+            .compactMap { body[$0] as? [String: Any] }
+            .first { !$0.isEmpty } ?? [:]
+
+        func pick(_ keys: [String]) -> String? {
+            string(nested, keys) ?? string(body, keys)
+        }
+        func pickBool(_ keys: [String]) -> Bool? {
+            for dict in [body, nested] {
+                for key in keys {
+                    if let value = dict[key] as? Bool { return value }
+                }
+            }
+            return nil
+        }
+
+        let username = pick(["username", "userName", "name"])
+        let id = pick(["id", "userId", "discordId"])
+        let avatar = pick(["avatarUrl", "avatar_url", "avatar", "image"])
+        let avatarURL: URL? = avatar.flatMap { value in
+            if value.hasPrefix("http") { return URL(string: value) }
+            // Bare CDN hash + user id → avatar URL.
+            guard let id else { return nil }
+            return URL(string: "https://cdn.discordapp.com/avatars/\(id)/\(value).png?size=128")
+        }
+        let linked = pickBool(["linked", "connected", "isLinked"])
+            ?? (username != nil || id != nil)
+        let configured = pickBool(
+            ["configured", "authConfigured", "discordConfigured"]
+        ) ?? (linked ? true : nil)
+
+        return DiscordStatus(
+            linked: linked,
+            configured: configured,
+            username: username,
+            displayName: pick(["displayName", "globalName", "global_name"]) ?? username,
+            avatarURL: avatarURL
+        )
+    }
+
     // MARK: - Transport
 
     private func getJSON(path: String, queryItems: [URLQueryItem] = []) async throws -> Any {
@@ -185,13 +390,27 @@ struct APIClient {
     }
 
     private func getData(path: String, queryItems: [URLQueryItem] = []) async throws -> Data {
+        try await requestData(path: path, method: "GET", queryItems: queryItems)
+    }
+
+    private func requestData(
+        path: String,
+        method: String,
+        queryItems: [URLQueryItem] = [],
+        jsonBody: [String: Any]? = nil
+    ) async throws -> Data {
         var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
         components?.path = path
         components?.queryItems = queryItems.isEmpty ? nil : queryItems
         guard let url = components?.url else { throw APIError.invalidURL }
 
         var request = URLRequest(url: url)
+        request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let jsonBody {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: jsonBody)
+        }
 
         let data: Data
         let response: URLResponse

@@ -6,6 +6,9 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PreviewAudioPlayer } from '@/components/PreviewAudioPlayer';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { useDiscordStore } from '@/stores/useDiscordStore';
+import { useLibraryStore } from '@/stores/useLibraryStore';
+import { useOnboardingStore } from '@/stores/useOnboardingStore';
 import { useSettingsStore } from '@/stores/useSettingsStore';
 import { colors } from '@/theme/tokens';
 
@@ -29,24 +32,41 @@ function RootNavigator() {
   const router = useRouter();
 
   const hydrateSettings = useSettingsStore((state) => state.hydrate);
+  const hydrateDiscord = useDiscordStore((state) => state.hydrate);
+  const hydrateLibrary = useLibraryStore((state) => state.hydrate);
+  const onboardingHydrated = useOnboardingStore((state) => state.hydrated);
+  const onboardingCompleted = useOnboardingStore((state) => state.completed);
+  const hydrateOnboarding = useOnboardingStore((state) => state.hydrate);
 
   useEffect(() => {
     void hydrate();
-    void hydrateSettings();
-  }, [hydrate, hydrateSettings]);
+    void hydrateLibrary();
+    void hydrateOnboarding();
+    // Discord status needs the persisted backend URL first; its
+    // presence sync then works without opening Profile.
+    void hydrateSettings().then(() => hydrateDiscord());
+  }, [hydrate, hydrateSettings, hydrateOnboarding, hydrateDiscord, hydrateLibrary]);
 
   useEffect(() => {
-    if (status === 'hydrating') return;
+    if (status === 'hydrating' || !onboardingHydrated) return;
     const inAuthGroup = segments[0] === '(auth)';
+    const inOnboardingGroup = segments[0] === '(onboarding)';
 
-    if (status === 'unauthenticated' && !inAuthGroup) {
+    if (!onboardingCompleted && !inOnboardingGroup) {
+      // First launch (or after a reset): Get Started comes before
+      // login. An existing session is left untouched — finishing
+      // onboarding goes straight to the tabs when authenticated.
+      router.replace('/(onboarding)');
+    } else if (status === 'unauthenticated' && !inAuthGroup && !inOnboardingGroup) {
       router.replace('/(auth)/login');
     } else if (status === 'authenticated' && inAuthGroup) {
       router.replace('/(tabs)');
     }
-  }, [status, segments, router]);
+    // Authenticated + in onboarding is allowed: Profile's edit/redo
+    // flow lives there and navigates back when it finishes.
+  }, [status, onboardingHydrated, onboardingCompleted, segments, router]);
 
-  if (status === 'hydrating') {
+  if (status === 'hydrating' || !onboardingHydrated) {
     return (
       <View style={styles.splash}>
         <ActivityIndicator size="large" color={colors.accent} />
@@ -62,6 +82,7 @@ function RootNavigator() {
           contentStyle: { backgroundColor: colors.bg },
         }}
       >
+        <Stack.Screen name="(onboarding)" options={{ animation: 'fade' }} />
         <Stack.Screen name="(auth)" options={{ animation: 'fade' }} />
         <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
         <Stack.Screen

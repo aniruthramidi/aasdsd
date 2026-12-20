@@ -337,9 +337,16 @@ struct HomeView: View {
         _ = await (movie, trend, featured)
     }
 
+    // Onboarding picks, read fresh on every load so a reset +
+    // re-onboard (which recreates Home) personalizes immediately.
+    private var preferredLanguages: [String] { UserPreferences.preferredLanguages }
+    private var favouriteArtists: [String] { UserPreferences.favouriteArtists }
+
     private func loadMovieHits() async {
         do {
-            movieHits = try await APIClient.shared.movieHits()
+            movieHits = try await APIClient.shared.movieHits(
+                languages: preferredLanguages, artists: favouriteArtists
+            )
             movieHitsError = nil
         } catch is CancellationError {
         } catch {
@@ -349,7 +356,9 @@ struct HomeView: View {
 
     private func loadTrending() async {
         do {
-            trending = try await APIClient.shared.trending()
+            trending = try await APIClient.shared.trending(
+                languages: preferredLanguages, artists: favouriteArtists
+            )
             trendingError = nil
         } catch is CancellationError {
         } catch {
@@ -359,7 +368,9 @@ struct HomeView: View {
 
     private func loadAlbums() async {
         do {
-            albums = try await APIClient.shared.featuredAlbums()
+            albums = try await APIClient.shared.featuredAlbums(
+                languages: preferredLanguages, artists: favouriteArtists
+            )
             albumsError = nil
         } catch is CancellationError {
         } catch {

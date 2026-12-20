@@ -2,7 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ArtworkTile } from '@/components/ArtworkTile';
-import { isApiConfigured, tunelyApi } from '@/services/api';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
@@ -93,7 +92,7 @@ export function TrackRow({
       <Text style={styles.duration}>{formatDuration(track.durationMs)}</Text>
 
       <Pressable
-        onPress={() => { toggleLike(track.id); if (track.source === 'youtube' && isApiConfigured()) { tunelyApi.likeSong(track.id, isLiked ? 'INDIFFERENT' : 'LIKE').catch(() => {}); } }}
+        onPress={() => toggleLike(track)}
         hitSlop={10}
         style={styles.iconButton}
         accessibilityRole="button"

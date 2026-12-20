@@ -1,27 +1,21 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Linking from 'expo-linking';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView,
-  StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, AppState, Image, Pressable, RefreshControl,
+  ScrollView, StyleSheet, Switch, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { tunelyApi } from '@/services/api';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { useDiscordStore } from '@/stores/useDiscordStore';
 import { useLibraryStore } from '@/stores/useLibraryStore';
+import { useOnboardingStore } from '@/stores/useOnboardingStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { DEFAULT_BACKEND_URL, useSettingsStore } from '@/stores/useSettingsStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
-
-type LinkState =
-  | { kind: 'unknown' }
-  | { kind: 'no-backend' }
-  | { kind: 'unreachable'; message: string }
-  | { kind: 'not-configured' }
-  | { kind: 'not-linked' }
-  | { kind: 'linking'; userCode: string; verificationUrl: string }
-  | { kind: 'linked' };
 
 export default function ProfileScreen() {
   const user = useAuthStore((s) => s.user);
@@ -33,33 +27,41 @@ export default function ProfileScreen() {
   const clearPlayer = usePlayerStore((s) => s.clearPlayer);
   const backendUrl = useSettingsStore((s) => s.backendUrl);
   const setBackendUrl = useSettingsStore((s) => s.setBackendUrl);
+  const favouriteArtists = useOnboardingStore((s) => s.favouriteArtists);
+  const preferredLanguages = useOnboardingStore((s) => s.languages);
+  const resetOnboarding = useOnboardingStore((s) => s.reset);
+
+  const discordLinked = useDiscordStore((s) => s.linked);
+  const discordConfigured = useDiscordStore((s) => s.configured);
+  const discordUser = useDiscordStore((s) => s.user);
+  const discordLinkState = useDiscordStore((s) => s.linkState);
+  const discordError = useDiscordStore((s) => s.error);
+  const presenceEnabled = useDiscordStore((s) => s.presenceEnabled);
+  const refreshDiscordStatus = useDiscordStore((s) => s.refreshStatus);
+  const setPresenceEnabled = useDiscordStore((s) => s.setPresenceEnabled);
+  const unlinkDiscordAccount = useDiscordStore((s) => s.unlink);
 
   const [draftUrl, setDraftUrl] = useState(backendUrl);
   const [saving, setSaving] = useState(false);
   const [saveNote, setSaveNote] = useState<string | null>(null);
-  const [link, setLink] = useState<LinkState>({ kind: 'unknown' });
   const [refreshing, setRefreshing] = useState(false);
-  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [linkingDiscord, setLinkingDiscord] = useState(false);
+  const [unlinkingDiscord, setUnlinkingDiscord] = useState(false);
 
   const [prevBackendUrl, setPrevBackendUrl] = useState(backendUrl);
   if (prevBackendUrl !== backendUrl) {
     setPrevBackendUrl(backendUrl);
     setDraftUrl(backendUrl);
   }
-  useEffect(() => () => { if (pollTimer.current) clearInterval(pollTimer.current); }, []);
-
-  const checkStatus = useCallback(async () => {
-    if (!backendUrl) return;
-    try {
-      const status = await tunelyApi.authStatus();
-      if (!status.authConfigured) setLink({ kind: 'not-configured' });
-      else setLink(status.linked ? { kind: 'linked' } : { kind: 'not-linked' });
-    } catch (err) {
-      setLink({ kind: 'unreachable', message: err instanceof Error ? err.message : 'Unreachable' });
-    }
-  }, [backendUrl]);
-
-  useEffect(() => { const t = setTimeout(() => void checkStatus(), 0); return () => clearTimeout(t); }, [checkStatus]);
+  // Discord status on mount, and again when returning to the app
+  // (e.g. after finishing Discord sign-in in the browser).
+  useEffect(() => {
+    void refreshDiscordStatus();
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') void refreshDiscordStatus();
+    });
+    return () => subscription.remove();
+  }, [refreshDiscordStatus]);
 
   const saveUrl = async () => {
     setSaving(true); setSaveNote(null);
@@ -77,55 +79,71 @@ export default function ProfileScreen() {
         setSaveNote(err instanceof Error ? err.message : 'Saved, but backend not reachable yet.');
       } finally {
         setSaving(false);
-        void checkStatus();
+        void refreshDiscordStatus();
       }
     }, 50);
   };
 
-  const startLinking = async () => {
+  const startDiscordLinking = async () => {
+    setLinkingDiscord(true);
     try {
-      const { userCode, verificationUrl, interval } = await tunelyApi.startLinking();
-      setLink({ kind: 'linking', userCode, verificationUrl });
-      if (pollTimer.current) clearInterval(pollTimer.current);
-      pollTimer.current = setInterval(async () => {
-        try {
-          const res = await tunelyApi.pollLinking();
-          if (res.linked) {
-            if (pollTimer.current) clearInterval(pollTimer.current);
-            setLink({ kind: 'linked' });
-            Alert.alert('YouTube linked', 'Your playlists and liked songs are in Library.');
-          }
-        } catch { /* keep polling until user cancels */ }
-      }, Math.max(3, interval) * 1000);
+      // Backend may return { url } or redirect; the API client
+      // resolves either into the URL to open.
+      const url = await tunelyApi.discordStartUrl();
+      await Linking.openURL(url);
     } catch (err) {
-      Alert.alert('Linking unavailable', err instanceof Error ? err.message : 'Try again later.');
-      void checkStatus();
+      Alert.alert(
+        'Discord linking unavailable',
+        err instanceof Error ? err.message : 'Try again later.',
+      );
+      void refreshDiscordStatus();
+    } finally {
+      setLinkingDiscord(false);
     }
   };
 
-  const cancelLinking = () => {
-    if (pollTimer.current) clearInterval(pollTimer.current);
-    setLink({ kind: 'not-linked' });
-  };
-
-  const unlink = async () => {
-    try { await tunelyApi.unlink(); } catch { /* still reflect locally */ }
-    setLink({ kind: 'not-linked' });
+  const confirmUnlinkDiscord = () => {
+    Alert.alert(
+      'Unlink Discord?',
+      'Rich Presence will stop and Tunely will forget the linked account.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Unlink',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setUnlinkingDiscord(true);
+              try {
+                await unlinkDiscordAccount();
+              } catch (err) {
+                Alert.alert(
+                  'Could not unlink',
+                  err instanceof Error ? err.message : 'Try again later.',
+                );
+                void refreshDiscordStatus();
+              } finally {
+                setUnlinkingDiscord(false);
+              }
+            })();
+          },
+        },
+      ],
+    );
   };
 
   const initials = (user?.displayName ?? 'T').split(' ')
     .map((part) => part[0]).join('').slice(0, 2).toUpperCase();
 
-  const effectiveLink: LinkState = backendUrl ? link : { kind: 'no-backend' };
-  const linkLabel: Record<LinkState['kind'], string> = {
-    unknown: 'Checking…',
-    'no-backend': 'Add a backend URL below',
-    unreachable: 'Backend unreachable',
-    'not-configured': 'Search live · Google linking not set up on server',
-    'not-linked': 'Search live · account not linked',
-    linking: 'Waiting for approval…',
-    linked: 'Account linked ✓',
-  };
+  const discordStatusLabel = discordLinked
+    ? 'Linked ✓'
+    : discordLinkState === 'unknown'
+      ? 'Checking…'
+      : discordLinkState === 'unreachable'
+        ? 'Backend unreachable'
+        : discordConfigured === false
+          ? 'Not set up on server'
+          : 'Not linked';
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -133,20 +151,29 @@ export default function ProfileScreen() {
         keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl refreshing={refreshing}
-            onRefresh={async () => { setRefreshing(true); await checkStatus(); setRefreshing(false); }}
+            onRefresh={async () => { setRefreshing(true); await refreshDiscordStatus(); setRefreshing(false); }}
             tintColor={colors.accent} colors={[colors.accent]} />
         }>
-        <ScreenHeader title="Profile" subtitle="Account, backend, and YouTube linking" />
+        <ScreenHeader title="Profile" subtitle="Account, backend, and Discord" />
 
         <View style={styles.profileCard}>
-          <View style={styles.avatar}><Text style={styles.avatarText}>{initials}</Text></View>
+          {discordLinked && discordUser?.avatarUrl ? (
+            <Image source={{ uri: discordUser.avatarUrl }} style={styles.avatarImage}
+              accessibilityLabel="Discord avatar" />
+          ) : (
+            <View style={styles.avatar}><Text style={styles.avatarText}>{initials}</Text></View>
+          )}
           <View style={styles.profileMeta}>
             <Text style={styles.displayName}>{user?.displayName ?? 'Aniruth Reddy'}</Text>
-            <Text style={styles.handle}>{user?.handle ?? 'Link YouTube in Profile'}</Text>
+            <Text style={styles.handle}>
+              {discordLinked && discordUser?.username
+                ? `@${discordUser.username} on Discord`
+                : user?.handle ?? 'Playlists and likes stay on this device'}
+            </Text>
             <View style={styles.badge}>
               <View style={[styles.badgeDot,
                 { backgroundColor: colors.accent }]} />
-              <Text style={styles.badgeText}>{user?.planLabel ?? 'Real music only'}</Text>
+              <Text style={styles.badgeText}>{user?.planLabel ?? 'Local library'}</Text>
             </View>
           </View>
         </View>
@@ -155,6 +182,68 @@ export default function ProfileScreen() {
           <StatCard label="Liked" value={String(likedCount)} />
           <StatCard label="Playlists" value={String(playlistsCount)} />
           <StatCard label="In Queue" value={String(queueCount)} />
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>PERSONALIZATION</Text>
+          <Text style={styles.helper}>
+            {favouriteArtists.length > 0 || preferredLanguages.length > 0
+              ? [
+                  favouriteArtists.length > 0
+                    ? `Artists: ${favouriteArtists.map((a) => a.name).join(', ')}`
+                    : null,
+                  preferredLanguages.length > 0
+                    ? `Languages: ${preferredLanguages.join(', ')}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join('\n')
+              : 'No favourite artists or languages chosen yet. They personalise your home feed.'}
+          </Text>
+          <View style={styles.rowActions}>
+            <Pressable
+              onPress={() =>
+                router.push({ pathname: '/(onboarding)', params: { mode: 'edit' } })
+              }
+              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Edit preferences"
+            >
+              <Ionicons name="options-outline" size={18} color={colors.accentText} />
+              <Text style={styles.primaryBtnText}>Edit preferences</Text>
+            </Pressable>
+            <Pressable
+              onPress={() =>
+                router.push({ pathname: '/(onboarding)', params: { mode: 'redo' } })
+              }
+              style={styles.ghostBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Redo onboarding"
+            >
+              <Text style={styles.ghostBtnText}>Redo onboarding</Text>
+            </Pressable>
+          </View>
+          <Pressable
+            onPress={() =>
+              Alert.alert(
+                'Reset onboarding?',
+                'Your favourite artists and languages will be cleared and onboarding will run again.',
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Reset',
+                    style: 'destructive',
+                    onPress: () => void resetOnboarding(),
+                  },
+                ],
+              )
+            }
+            style={styles.ghostBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Reset onboarding"
+          >
+            <Text style={styles.resetText}>Reset onboarding</Text>
+          </Pressable>
         </View>
 
         <View style={styles.section}>
@@ -181,7 +270,7 @@ export default function ProfileScreen() {
                 : <Text style={styles.primaryBtnText}>Save & test</Text>}
             </Pressable>
             {backendUrl ? (
-              <Pressable onPress={() => { setDraftUrl(''); void setBackendUrl(''); setSaveNote('Reset to the default Tunely backend.'); }}
+              <Pressable onPress={() => { setDraftUrl(''); void setBackendUrl('').then(() => refreshDiscordStatus()); setSaveNote('Reset to the default Tunely backend.'); }}
                 style={styles.ghostBtn}>
                 <Text style={styles.ghostBtnText}>Clear</Text>
               </Pressable>
@@ -194,45 +283,88 @@ export default function ProfileScreen() {
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionLabel}>YOUTUBE MUSIC</Text>
+          <Text style={styles.sectionLabel}>DISCORD</Text>
           <View style={styles.infoRow}>
-            <Ionicons name="logo-youtube" size={20} color={colors.danger} />
+            <Ionicons name="logo-discord" size={20} color="#5865F2" />
             <Text style={styles.infoTitle}>Account</Text>
-            <Text style={styles.infoValue}>{linkLabel[effectiveLink.kind]}</Text>
+            <Text style={styles.infoValue}>{discordStatusLabel}</Text>
           </View>
 
-          {effectiveLink.kind === 'linking' ? (
-            <View style={styles.linkBox}>
-              <Text style={styles.helper}>
-                Open the link, sign in with Google, and enter this code:
-              </Text>
-              <Text selectable style={styles.userCode}>{effectiveLink.userCode}</Text>
-              <Pressable onPress={() => void Linking.openURL(effectiveLink.verificationUrl)}
-                style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}>
-                <Text style={styles.primaryBtnText}>Open Google sign-in</Text>
+          {discordLinked ? (
+            <>
+              <View style={styles.discordUserRow}>
+                {discordUser?.avatarUrl ? (
+                  <Image source={{ uri: discordUser.avatarUrl }} style={styles.discordAvatar}
+                    accessibilityLabel="Discord avatar" />
+                ) : (
+                  <View style={styles.discordAvatarFallback}>
+                    <Ionicons name="logo-discord" size={20} color="#FFFFFF" />
+                  </View>
+                )}
+                <View style={styles.discordUserMeta}>
+                  <Text style={styles.discordUsername}>
+                    {discordUser?.displayName ?? discordUser?.username ?? 'Discord account'}
+                  </Text>
+                  {discordUser?.username ? (
+                    <Text style={styles.helper}>@{discordUser.username}</Text>
+                  ) : null}
+                </View>
+              </View>
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchCopy}>
+                  <Text style={styles.infoTitle}>Rich Presence</Text>
+                  <Text style={styles.helper}>
+                    Send what you are playing to Discord.
+                  </Text>
+                </View>
+                <Switch
+                  value={presenceEnabled}
+                  onValueChange={(enabled) => void setPresenceEnabled(enabled)}
+                  trackColor={{ true: '#5865F2' }}
+                  accessibilityLabel="Discord Rich Presence"
+                />
+              </View>
+
+              <Pressable onPress={confirmUnlinkDiscord} disabled={unlinkingDiscord}
+                style={styles.ghostBtn}
+                accessibilityRole="button" accessibilityLabel="Unlink Discord account">
+                {unlinkingDiscord
+                  ? <ActivityIndicator size="small" color={colors.textSecondary} />
+                  : <Text style={styles.ghostBtnText}>Unlink Discord account</Text>}
               </Pressable>
-              <Pressable onPress={cancelLinking} style={styles.ghostBtn}>
-                <Text style={styles.ghostBtnText}>Cancel</Text>
-              </Pressable>
-            </View>
-          ) : effectiveLink.kind === 'linked' ? (
-            <Pressable onPress={() => void unlink()} style={styles.ghostBtn}>
-              <Text style={styles.ghostBtnText}>Unlink YouTube account</Text>
-            </Pressable>
-          ) : effectiveLink.kind === 'not-linked' ? (
-            <Pressable onPress={() => void startLinking()}
-              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}>
-              <Ionicons name="link-outline" size={18} color={colors.accentText} />
-              <Text style={styles.primaryBtnText}>Link YouTube account</Text>
-            </Pressable>
-          ) : effectiveLink.kind === 'unreachable' ? (
-            <Text style={styles.helper}>{effectiveLink.message}</Text>
-          ) : effectiveLink.kind === 'not-configured' ? (
+            </>
+          ) : discordConfigured === false ? (
             <Text style={styles.helper}>
-              Search works. To link accounts, add GOOGLE_CLIENT_ID and
-              GOOGLE_CLIENT_SECRET to the backend (see backend/README.md).
+              Discord linking is not set up on the backend yet. Search,
+              playback, and your local library work without it.
             </Text>
-          ) : null}
+          ) : (
+            <>
+              <Text style={styles.helper}>
+                Link Discord to share what you are playing as Rich Presence.
+              </Text>
+              <Pressable onPress={() => void startDiscordLinking()} disabled={linkingDiscord}
+                style={({ pressed }) => [styles.discordBtn, pressed && styles.pressed]}
+                accessibilityRole="button" accessibilityLabel="Link Discord account">
+                {linkingDiscord ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <>
+                    <Ionicons name="logo-discord" size={18} color="#FFFFFF" />
+                    <Text style={styles.primaryBtnText}>Link Discord</Text>
+                  </>
+                )}
+              </Pressable>
+              {discordLinkState === 'unreachable' && discordError ? (
+                <Text style={styles.helper}>{discordError}</Text>
+              ) : null}
+            </>
+          )}
+
+          <Text style={styles.helper}>
+            Presence shows via desktop companion app - mobile cannot set Discord RPC directly
+          </Text>
         </View>
 
         <View style={styles.actions}>
@@ -277,6 +409,7 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   avatarText: { fontSize: 22, fontWeight: '700', color: '#FFFFFF' },
+  avatarImage: { width: 64, height: 64, borderRadius: 32 },
   profileMeta: { flex: 1, gap: 3 },
   displayName: { ...typography.title, color: colors.textPrimary },
   handle: { ...typography.caption, color: colors.textSecondary },
@@ -307,7 +440,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border, paddingHorizontal: spacing.md, paddingVertical: spacing.md,
     color: colors.textPrimary, ...typography.body,
   },
-  rowActions: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
+  rowActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center' },
   primaryBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm,
     paddingHorizontal: spacing.xl, paddingVertical: spacing.sm + 4,
@@ -319,16 +452,26 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill, alignItems: 'center',
   },
   ghostBtnText: { ...typography.subtitle, color: colors.textSecondary },
+  resetText: { ...typography.subtitle, color: colors.danger },
   saveNote: { ...typography.caption, color: colors.accent },
   infoRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   infoTitle: { ...typography.body, color: colors.textPrimary, flex: 1 },
   infoValue: { ...typography.caption, color: colors.textSecondary, flexShrink: 1, textAlign: 'right' },
-  linkBox: { gap: spacing.md, alignItems: 'stretch' },
-  userCode: {
-    fontSize: 28, fontWeight: '800', letterSpacing: 3, color: colors.textPrimary,
-    textAlign: 'center', paddingVertical: spacing.sm,
-    backgroundColor: colors.surfaceElevated, borderRadius: radii.md, overflow: 'hidden',
+  discordBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm,
+    paddingHorizontal: spacing.xl, paddingVertical: spacing.sm + 4,
+    borderRadius: radii.pill, backgroundColor: '#5865F2', minHeight: 44,
   },
+  discordUserRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  discordAvatar: { width: 44, height: 44, borderRadius: 22 },
+  discordAvatarFallback: {
+    width: 44, height: 44, borderRadius: 22, backgroundColor: '#5865F2',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  discordUserMeta: { flex: 1, gap: 2 },
+  discordUsername: { ...typography.subtitle, color: colors.textPrimary },
+  switchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  switchCopy: { flex: 1, gap: 2 },
   actions: { paddingHorizontal: spacing.lg, gap: spacing.sm },
   actionBtn: {
     height: 50, borderRadius: radii.lg, backgroundColor: colors.surfaceElevated,

@@ -2,7 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Image,
   LayoutChangeEvent,
   Linking,
@@ -19,16 +18,15 @@ import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-na
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArtworkTile } from '@/components/ArtworkTile';
 import { EmptyState } from '@/components/EmptyState';
+import { LyricsView } from '@/components/LyricsView';
+import { useLyrics } from '@/hooks/useLyrics';
 import { TrackRow } from '@/components/TrackRow';
 import { YouTubeEmbedPlayer } from '@/components/YouTubeEmbedPlayer';
-import { isApiConfigured, tunelyApi, type LyricsResult } from '@/services/api';
 import { highResArtwork } from '@/services/preview';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { colors, spacing, typography } from '@/theme/tokens';
 import { formatDuration } from '@/utils/format';
-
-const lyricsCache = new Map<string, LyricsResult>();
 
 export default function PlayerModal() {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
@@ -61,11 +59,6 @@ export default function PlayerModal() {
   const [showQueue, setShowQueue] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const [showLyrics, setShowLyrics] = useState(false);
-  const [lyricsState, setLyricsState] = useState<{
-    trackId: string;
-    status: 'loading' | 'ready' | 'error';
-    result: LyricsResult | null;
-  } | null>(null);
   const lyricsYRef = useRef(0);
   // Width in a ref (not state) so the responder never reads a stale 0, and
   // the track/fill/thumb are pointerEvents="none" so locationX is always
@@ -109,29 +102,8 @@ export default function PlayerModal() {
   } | null>(null);
 
   // Fetch lyrics when the lyrics view is opened (and on track change
-  // while it stays open). Unavailable is an honest, normal result.
-  const lyricsTrackId = currentTrack?.id;
-  const lyricsTitle = currentTrack?.title;
-  const lyricsArtist = currentTrack?.artist;
-  useEffect(() => {
-    if (!showLyrics || !lyricsTrackId || !lyricsTitle) return;
-    if (lyricsCache.has(lyricsTrackId)) return;
-    let cancelled = false;
-    tunelyApi
-      .lyrics({ id: lyricsTrackId, title: lyricsTitle, artist: lyricsArtist ?? '' })
-      .then((result) => {
-        lyricsCache.set(lyricsTrackId, result);
-        if (!cancelled) {
-          setLyricsState({ trackId: lyricsTrackId, status: 'ready', result });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setLyricsState({ trackId: lyricsTrackId, status: 'error', result: null });
-        }
-      });
-    return () => { cancelled = true; };
-  }, [showLyrics, lyricsTrackId, lyricsTitle, lyricsArtist]);
+  // while it stays open), sharing the cache with the Lyrics tab.
+  const lyrics = useLyrics(currentTrack, positionMs, showLyrics);
 
   useFocusEffect(
     useCallback(() => {
@@ -187,19 +159,6 @@ export default function PlayerModal() {
     }
   };
 
-  const cachedLyrics = lyricsCache.get(currentTrack.id);
-  const lyrics = lyricsState?.trackId === currentTrack.id
-    ? lyricsState
-    : cachedLyrics
-      ? { trackId: currentTrack.id, status: 'ready' as const, result: cachedLyrics }
-      : { trackId: currentTrack.id, status: 'loading' as const, result: null };
-  const lyricLines = lyrics?.result?.lines ?? [];
-  const activeLyricIndex = lyricLines.reduce(
-    (active, line, index) =>
-      line.startMs != null && positionMs >= line.startMs ? index : active,
-    -1,
-  );
-
   return (
     <View style={styles.root}>
       {squareArtwork ? (
@@ -233,12 +192,7 @@ export default function PlayerModal() {
               <Text numberOfLines={1} style={styles.artist}>{currentTrack.artist}</Text>
             </View>
             <Pressable
-              onPress={() => {
-                toggleLike(currentTrack.id);
-                if (currentTrack.source === 'youtube' && isApiConfigured()) {
-                  tunelyApi.likeSong(currentTrack.id, isLiked ? 'INDIFFERENT' : 'LIKE').catch(() => {});
-                }
-              }}
+              onPress={() => toggleLike(currentTrack)}
               hitSlop={12}
               accessibilityRole="button"
               accessibilityLabel={isLiked ? 'Remove favourite' : 'Favourite'}
@@ -440,51 +394,7 @@ export default function PlayerModal() {
               onLayout={(e) => { lyricsYRef.current = e.nativeEvent.layout.y; }}
             >
               <Text style={styles.lyricsHeading}>Lyrics</Text>
-              {!lyrics || lyrics.status === 'loading' ? (
-                <View style={styles.lyricsLoading}>
-                  <ActivityIndicator color={colors.accent} />
-                  <Text style={styles.lyricsMuted}>Loading lyrics…</Text>
-                </View>
-              ) : lyrics.status === 'error' ? (
-                <Text style={styles.lyricsMuted}>
-                  Couldn’t load lyrics right now. Check your connection and try again.
-                </Text>
-              ) : !lyrics.result?.available ? (
-                <Text style={styles.lyricsMuted}>
-                  Lyrics aren’t available for this track.
-                </Text>
-              ) : lyricLines.length > 0 ? (
-                <>
-                  {lyricLines.map((line, index) => (
-                    <Pressable
-                      key={`${index}-${line.startMs ?? 'x'}`}
-                      disabled={line.startMs == null}
-                      onPress={() => { if (line.startMs != null) seekTo(line.startMs); }}
-                      accessibilityRole={line.startMs != null ? 'button' : undefined}
-                      accessibilityLabel={line.startMs != null ? `Seek to: ${line.text}` : undefined}
-                    >
-                      <Text
-                        style={[
-                          styles.lyricLine,
-                          index === activeLyricIndex && styles.lyricLineActive,
-                        ]}
-                      >
-                        {line.text}
-                      </Text>
-                    </Pressable>
-                  ))}
-                  {lyrics.result.source ? (
-                    <Text style={styles.lyricsSource}>Lyrics via {lyrics.result.source}</Text>
-                  ) : null}
-                </>
-              ) : (
-                <>
-                  <Text style={styles.lyricLine}>{lyrics.result.lyrics}</Text>
-                  {lyrics.result.source ? (
-                    <Text style={styles.lyricsSource}>Lyrics via {lyrics.result.source}</Text>
-                  ) : null}
-                </>
-              )}
+              <LyricsView lyrics={lyrics} onSeekLine={seekTo} />
             </View>
           ) : null}
 
@@ -592,16 +502,6 @@ const styles = StyleSheet.create({
     marginTop: spacing.xxl, paddingHorizontal: spacing.xxl, gap: spacing.sm,
   },
   lyricsHeading: { ...typography.section, color: '#fff', marginBottom: spacing.xs },
-  lyricsLoading: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  lyricsMuted: { ...typography.body, color: 'rgba(255,255,255,0.6)', lineHeight: 20 },
-  lyricLine: {
-    fontSize: 19, lineHeight: 27, fontWeight: '600',
-    color: 'rgba(255,255,255,0.45)',
-  },
-  lyricLineActive: { color: '#fff', fontSize: 21, lineHeight: 29 },
-  lyricsSource: {
-    ...typography.micro, color: 'rgba(255,255,255,0.4)', marginTop: spacing.md,
-  },
   queueSection: { marginTop: spacing.xxl, gap: spacing.xs },
   queueHeading: {
     ...typography.section, color: '#fff',

@@ -9,6 +9,11 @@ Google account linking.
   (Expo Go, EAS preview APK, or Android Studio with the `android/` folder).
 - **Backend:** see [backend/README.md](backend/README.md). Public search
   needs no API key; account linking needs your own Google OAuth client.
+- **Discord Rich Presence:** link Discord in Profile, then run the
+  desktop companion in [discord-presence/](discord-presence/README.md)
+  next to the Discord desktop app (a phone alone can't set presence).
+- **Native iOS:** see [ios-native/README.md](ios-native/README.md)
+  (includes optional Connect Spotify setup).
 - **Deploy backend:** https://render.com/deploy?repo=https://github.com/aniruthramidi/tunely
   then paste the Render URL in the app under Profile → Backend.
 

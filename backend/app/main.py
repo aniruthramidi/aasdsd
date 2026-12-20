@@ -1,17 +1,25 @@
-"""Tunely backend: ytmusicapi (sigma67/ytmusicapi) behind a small REST API.
+"""Tunely backend: Verome-API primary, ytmusicapi fallback, Discord OAuth.
 
-Public search/details need no API key. Library access needs the user to link
-their Google/YouTube account via the OAuth *device flow* that ytmusicapi
-supports: the backend asks Google for a user code, the user approves at
-google.com/device, the backend polls and stores the resulting token
-server-side (never sent to the client). Requires GOOGLE_CLIENT_ID /
-GOOGLE_CLIENT_SECRET env vars; without them, auth endpoints return a clear
-503 and public endpoints keep working.
+Public search/details go to a Verome-API instance first
+(VEROME_API_URL, default https://verome-api.deno.dev; see app/verome.py)
+and fall back to ytmusicapi (sigma67/ytmusicapi) when Verome fails or
+returns nothing usable. Lyrics chain: Verome -> LRCLIB -> LrcApi
+(api.lrc.cx) -> YouTube Music timed lyrics.
+
+Discord linking (OAuth2 ``identify``) + presence payloads live in
+app/discord.py (DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET /
+DISCORD_REDIRECT_URI env; clear 503 when unconfigured).
+
+DEPRECATED: Google/YouTube account linking (/api/auth/*, /api/library/*)
+is kept working for now but the app no longer uses it; do not build on it.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
+import re
 import secrets
 import tempfile
 import time
@@ -19,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from fastapi import Cookie, FastAPI, HTTPException, Path as PathParam, Query, Request, Response
+from fastapi import Body, Cookie, FastAPI, HTTPException, Path as PathParam, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -30,7 +38,10 @@ try:  # load backend/.env if present (never committed)
 except Exception:
     pass
 
-from .lyrics import fetch_lrclib, normalize_yt_lyrics
+from .discord import (DiscordError, build_presence, default_discord_client,
+                      discord_configured, public_user)
+from .lyrics import fetch_lrclib, fetch_lrcapi, normalize_yt_lyrics
+from .verome import default_verome_client, verome_base_url
 from .normalize import (normalize_album, normalize_artist, normalize_playlist,
                         normalize_search_result, normalize_song)
 
@@ -217,6 +228,171 @@ class LikeBody(BaseModel):
 
 
 # --------------------------------------------------------------------------- #
+# Official artist albums (featured-albums / movie-hits)
+# --------------------------------------------------------------------------- #
+# Album search still surfaces compilations and random uploads. Only keep
+# albums that look like an official artist release: an artist with an id,
+# and a title free of compilation / re-upload keywords.
+EXCLUDED_ALBUM_TITLE_KEYWORDS = (
+    "best", "collection", "jukebox", "non-stop", "nonstop", "non stop",
+    "lofi", "lo-fi", "lo fi", "slowed", "remix", "cover", "mashup",
+    "top 100", "hits of", "romantic songs", "sad love", "viral", "dj",
+    "instrumental karaoke",
+)
+_EXCLUDED_TITLE_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(k) for k in EXCLUDED_ALBUM_TITLE_KEYWORDS) + r")\b",
+    re.IGNORECASE)
+
+# language (lowercase) -> search terms for that catalogue. Unknown languages
+# fall back to the language name itself.
+LANGUAGE_QUERY_TERMS = {
+    "bollywood": "bollywood movie",
+    "hindi": "hindi movie",
+    "telugu": "telugu movie",
+    "tamil": "tamil movie",
+    "malayalam": "malayalam movie",
+    "kannada": "kannada movie",
+    "bengali": "bengali movie",
+    "marathi": "marathi movie",
+    "gujarati": "gujarati movie",
+    "punjabi": "punjabi",
+    "english": "english pop",
+    "korean": "k-pop",
+    "spanish": "spanish pop",
+}
+_MAX_PERSONALIZED = 10  # cap languages/artists per request (one search each)
+
+
+def parse_csv_param(value: Optional[str]) -> list[str]:
+    """'Telugu, tamil ,Telugu' -> ['Telugu', 'tamil'] (deduped, capped)."""
+    out, seen = [], set()
+    for part in (value or "").split(","):
+        name = " ".join(part.split())[:80].strip()
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            out.append(name)
+            if len(out) >= _MAX_PERSONALIZED:
+                break
+    return out
+
+
+def language_album_query(language: str, *, movie: bool = False,
+                         month: Optional[str] = None,
+                         year: Optional[int] = None) -> str:
+    """Map a language to an album-search query, e.g. telugu ->
+    'telugu movie album' (featured) / 'telugu movie album December 2026'
+    (movie-hits)."""
+    key = language.strip().lower()
+    terms = LANGUAGE_QUERY_TERMS.get(key, key)
+    if movie and "movie" not in terms:
+        terms = f"{terms} movie"
+    query = f"{terms} album"
+    if month and year:
+        query = f"{query} {month} {year}"
+    return query
+
+
+def is_official_artist_album(album: dict) -> bool:
+    """True for a normalized album with an id, a clean title, and at least
+    one artist carrying an id (compilations / 'Various Artists' uploads
+    typically have no artist id)."""
+    if album.get("type") != "album" or not album.get("id"):
+        return False
+    title = (album.get("title") or "").strip()
+    if not title or _EXCLUDED_TITLE_RE.search(title):
+        return False
+    return any(isinstance(a, dict) and a.get("id")
+               for a in album.get("artists") or [])
+
+
+def official_album(item: Any) -> Optional[dict]:
+    """Normalize a raw ytmusicapi search item, or None if it is not an
+    official artist album."""
+    if not isinstance(item, dict):
+        return None
+    album = normalize_search_result(item)
+    return album if is_official_artist_album(album) else None
+
+
+def _title_key(title: Optional[str]) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()
+
+
+def collect_official_albums(client, sources: list[dict],
+                            per_query_limit: int) -> tuple[list[dict], list[dict]]:
+    """Search filter='albums' for each source query, keep only official
+    artist albums, dedupe by id and by title across all sources.
+
+    Each source is {"language": str|None, "artist": str|None, "query": str};
+    returns (sections, albums) where a section mirrors its source plus its
+    own deduped "albums" (and an always-empty "playlists" for shape
+    compatibility), and the flat album list is deduped by id/title across
+    all sources. Partial search failures degrade to fewer albums; if
+    every search fails, raises so the caller can 502.
+    """
+    sections, albums = [], []
+    seen_ids, seen_titles = set(), set()
+    failures = successes = 0
+    for source in sources:
+        section = {**source, "albums": [], "playlists": []}
+        try:
+            results = client.search(source["query"], filter="albums",
+                                    limit=per_query_limit) or []
+        except Exception:
+            failures += 1
+            sections.append(section)
+            continue
+        successes += 1
+        section_ids, section_titles = set(), set()
+        for item in results:
+            album = official_album(item)
+            if album is None:
+                continue
+            title_key = _title_key(album.get("title"))
+            if album["id"] in section_ids or (title_key and title_key in section_titles):
+                continue
+            section_ids.add(album["id"])
+            if title_key:
+                section_titles.add(title_key)
+            section["albums"].append(album)
+            if album["id"] not in seen_ids and (not title_key or title_key not in seen_titles):
+                seen_ids.add(album["id"])
+                if title_key:
+                    seen_titles.add(title_key)
+                albums.append(album)
+        sections.append(section)
+    if failures and not successes:
+        raise RuntimeError("album search failed for every query")
+    return sections, albums
+
+
+def personalized_sources(languages: list[str], artists: list[str], *,
+                         movie: bool = False, month: Optional[str] = None,
+                         year: Optional[int] = None) -> list[dict]:
+    """One search source per language (mapped query terms) and per artist
+    ('<artist> album')."""
+    sources = [{"language": lang.title(), "artist": None,
+                "query": language_album_query(lang, movie=movie,
+                                              month=month, year=year)}
+               for lang in languages]
+    sources += [{"language": None, "artist": name, "query": f"{name} album"}
+                for name in artists]
+    return sources
+
+
+class VeromeSearchAdapter:
+    """Adapt VeromeClient.search to the raw-search interface
+    collect_official_albums expects. Verome results are already
+    normalized; normalize_search_result passes that shape through."""
+
+    def __init__(self, verome):
+        self._verome = verome
+
+    def search(self, q, filter=None, limit=20):
+        return self._verome.search(q, filter=filter, limit=limit)
+
+
+# --------------------------------------------------------------------------- #
 # App
 # --------------------------------------------------------------------------- #
 def create_app(data_dir: Optional[Path] = None) -> FastAPI:
@@ -235,6 +411,10 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
     app.state.oauth_factory: Callable[[], Any] = _oauth_credentials
     # Injectable for tests: (title, artist, album, duration_seconds) -> dict|None
     app.state.lrclib_fetcher: Callable[..., Any] = fetch_lrclib
+    app.state.lrcapi_fetcher: Callable[..., Any] = fetch_lrcapi
+    # Injectable for tests; factory may return None to disable Verome.
+    app.state.verome_client_factory: Callable[[], Any] = default_verome_client
+    app.state.discord_client_factory: Callable[[], Any] = default_discord_client
     app.state._public_client = None
 
     def public_client():
@@ -268,6 +448,23 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                                      "approve the code, then POST /api/auth/poll.")
         return app.state.authed_client_factory(token)
 
+    def verome_client():
+        try:
+            return app.state.verome_client_factory()
+        except Exception:
+            return None
+
+    def try_verome(fn):
+        """Verome result, or None (disabled/failed/empty) -> caller falls
+        back to ytmusicapi. Never raises."""
+        client = verome_client()
+        if client is None:
+            return None
+        try:
+            return fn(client)
+        except Exception:
+            return None
+
     def guard(fn):
         try:
             return fn()
@@ -280,8 +477,11 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
     @app.get("/api/health")
     def health():
         return {"ok": True, "service": "tunely-backend",
-                "authConfigured": auth_configured(),
-                "publicSearch": "no API key required (ytmusicapi)"}
+                "authConfigured": auth_configured(),  # deprecated Google linking
+                "veromeConfigured": verome_base_url() is not None,
+                "veromeUrl": verome_base_url(),
+                "discordConfigured": discord_configured(),
+                "publicSearch": "Verome-API primary, ytmusicapi fallback"}
 
     @app.get("/")
     def index():
@@ -296,12 +496,19 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                filter: Optional[str] = Query(default=None,
                    pattern="^(songs|videos|albums|artists|playlists)$"),
                limit: int = Query(default=20, ge=1, le=100)):
+        found = try_verome(lambda v: v.search(q, filter=filter, limit=limit))
+        if found is not None:
+            return {"query": q, "filter": filter, "results": found,
+                    "source": "verome"}
         results = guard(lambda: public_client().search(q, filter=filter, limit=limit))
-        return {"query": q, "filter": filter,
+        return {"query": q, "filter": filter, "source": "ytmusicapi",
                 "results": [normalize_search_result(r) for r in results]}
 
     @app.get("/api/songs/{video_id}")
     def song(video_id: str):
+        found = try_verome(lambda v: v.song(video_id))
+        if found is not None:
+            return {**found, "source": "verome"}
         raw = guard(lambda: public_client().get_song(video_id))
         details = raw.get("videoDetails", raw)
         out = normalize_song({**details, "videoId": details.get("videoId", video_id),
@@ -317,54 +524,89 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                artist: Optional[str] = Query(default=None, max_length=300),
                album: Optional[str] = Query(default=None, max_length=300),
                durationSeconds: Optional[int] = Query(default=None, ge=1, le=36000)):
-        """Lyrics for a track: YouTube Music first (timed when available),
-        LRCLIB fallback by title/artist, else honest {available: false}.
+        """Lyrics chain: Verome -> LRCLIB -> LrcApi (api.lrc.cx) ->
+        YouTube Music timed lyrics -> honest {available: false}.
 
-        Pass title/artist (the app already has them) to make the LRCLIB
-        fallback reliable; without them they're derived from the watch
-        playlist when possible. Always 200 — unavailable is not an error.
+        Pass title/artist (the app already has them) so the chain can
+        run without a lookup; otherwise they're derived from the Verome
+        song, then the ytmusicapi watch playlist. Always 200.
         """
-        client = public_client()
         watch_title, watch_artist = title, artist
-        try:
-            watch = client.get_watch_playlist(videoId=video_id, limit=1) or {}
-            tracks = watch.get("tracks") or []
-            track = next((t for t in tracks if t.get("videoId") == video_id),
-                         tracks[0] if tracks else {})
-            watch_title = watch_title or track.get("title")
-            if not watch_artist:
-                names = [a.get("name") for a in track.get("artists") or []
-                         if isinstance(a, dict) and a.get("name")]
-                watch_artist = ", ".join(names) or None
-            browse_id = watch.get("lyrics")
-            if browse_id:
-                found = normalize_yt_lyrics(
-                    client.get_lyrics(browse_id, timestamps=True))
-                if found:
-                    return {**found, "videoId": video_id,
-                            "title": watch_title, "artist": watch_artist}
-        except Exception:
-            pass  # fall through to LRCLIB / unavailable
-        if watch_title:
+        yt_browse_id = None
+        if not (watch_title and watch_artist):
+            found_song = try_verome(lambda v: v.song(video_id))
+            if found_song:
+                watch_title = watch_title or found_song.get("title")
+                watch_artist = watch_artist or found_song.get("artist")
+        if not (watch_title and watch_artist):
             try:
-                found = app.state.lrclib_fetcher(watch_title, watch_artist,
-                                                 album, durationSeconds)
+                watch = public_client().get_watch_playlist(
+                    videoId=video_id, limit=1) or {}
+                tracks = watch.get("tracks") or []
+                track = next((t for t in tracks
+                              if t.get("videoId") == video_id),
+                             tracks[0] if tracks else {})
+                watch_title = watch_title or track.get("title")
+                if not watch_artist:
+                    names = [a.get("name") for a in track.get("artists") or []
+                             if isinstance(a, dict) and a.get("name")]
+                    watch_artist = ", ".join(names) or None
+                yt_browse_id = watch.get("lyrics")
             except Exception:
-                found = None
+                pass
+        def done(found):
+            return {**found, "videoId": video_id,
+                    "title": watch_title, "artist": watch_artist}
+
+        if watch_title and watch_artist:
+            found = try_verome(
+                lambda v: v.lyrics(watch_title, watch_artist, durationSeconds))
             if found:
-                return {**found, "videoId": video_id,
-                        "title": watch_title, "artist": watch_artist}
+                return done(found)
+        if watch_title:
+            for fetcher in (app.state.lrclib_fetcher, app.state.lrcapi_fetcher):
+                try:
+                    found = fetcher(watch_title, watch_artist, album,
+                                    durationSeconds)
+                except Exception:
+                    found = None
+                if found:
+                    return done(found)
+        # Last resort: YouTube Music timed lyrics.
+        try:
+            if yt_browse_id is None:
+                watch = public_client().get_watch_playlist(
+                    videoId=video_id, limit=1) or {}
+                yt_browse_id = watch.get("lyrics")
+                if not watch_title:
+                    tracks = watch.get("tracks") or []
+                    if tracks:
+                        watch_title = tracks[0].get("title")
+            if yt_browse_id:
+                found = normalize_yt_lyrics(
+                    public_client().get_lyrics(yt_browse_id, timestamps=True))
+                if found:
+                    return done(found)
+        except Exception:
+            pass
         return {"available": False, "synced": False, "lyrics": None, "lines": [],
                 "source": None, "videoId": video_id,
                 "title": watch_title, "artist": watch_artist,
-                "reason": "No lyrics found on YouTube Music or LRCLIB for this track."}
+                "reason": "No lyrics found via Verome, LRCLIB, LrcApi or "
+                          "YouTube Music for this track."}
 
     @app.get("/api/albums/{browse_id}")
     def album(browse_id: str):
+        found = try_verome(lambda v: v.album(browse_id))
+        if found is not None:
+            return {**found, "source": "verome"}
         return normalize_album(guard(lambda: public_client().get_album(browse_id)))
 
     @app.get("/api/artists/{channel_id}")
     def artist(channel_id: str):
+        found = try_verome(lambda v: v.artist(channel_id))
+        if found is not None:
+            return {**found, "source": "verome"}
         raw = guard(lambda: public_client().get_artist(channel_id))
         out = normalize_artist(raw)
         out["description"] = raw.get("description")
@@ -376,11 +618,17 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
 
     @app.get("/api/playlists/{playlist_id}")
     def playlist(playlist_id: str, limit: int = Query(default=100, ge=1, le=500)):
+        found = try_verome(lambda v: v.playlist(playlist_id, limit=limit))
+        if found is not None:
+            return {**found, "source": "verome"}
         raw = guard(lambda: public_client().get_playlist(playlist_id, limit=limit))
         return normalize_playlist(raw, with_tracks=True)
 
     @app.get("/api/charts")
     def charts(country: str = "ZZ"):
+        found = try_verome(lambda v: v.charts(country))
+        if found is not None:
+            return found
         return guard(lambda: public_client().get_charts(country))
 
     def charts_playlist_id(client, country: str) -> Optional[str]:
@@ -390,7 +638,10 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
 
     @app.get("/api/trending")
     def trending(country: str = "IN", limit: int = Query(default=20, ge=1, le=100)):
-        """Real trending tracks: resolve the charts playlist into songs."""
+        """Real trending tracks (Verome, else charts playlist via ytmusicapi)."""
+        found = try_verome(lambda v: v.trending(country, limit=limit))
+        if found is not None:
+            return found
         def load():
             client = public_client()
             playlist_id = charts_playlist_id(client, country)
@@ -404,7 +655,19 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
     @app.get("/api/trending-playlist")
     def trending_playlist(country: str = "IN",
                           limit: int = Query(default=50, ge=1, le=200)):
-        """The charts/trending playlist itself (metadata + tracks)."""
+        """The charts/trending playlist itself (metadata + tracks).
+        Verome has no trending playlist, so one is synthesized from its
+        trending tracks; ytmusicapi fallback resolves the real playlist."""
+        found = try_verome(lambda v: v.trending(country, limit=limit))
+        if found is not None:
+            playlist = {"type": "playlist", "id": None,
+                        "title": f"Trending {country}", "description": None,
+                        "author": "Verome", "privacy": None,
+                        "trackCount": len(found["tracks"]),
+                        "thumbnails": [], "thumbnailUrl": None,
+                        "likeStatus": None, "tracks": found["tracks"]}
+            return {"country": country, "playlist": playlist,
+                    "tracks": found["tracks"], "source": "verome"}
         def load():
             client = public_client()
             playlist_id = charts_playlist_id(client, country)
@@ -417,81 +680,155 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                     "tracks": playlist["tracks"]}
         return guard(load)
 
+    @app.get("/api/radio")
+    def radio(videoId: str = Query(min_length=1, max_length=64),
+              limit: int = Query(default=25, ge=1, le=100)):
+        """Radio mix seeded by a song (Verome, else watch playlist)."""
+        found = try_verome(lambda v: v.radio(videoId, limit=limit))
+        if found is not None:
+            return found
+        def load():
+            watch = public_client().get_watch_playlist(
+                videoId=videoId, radio=True, limit=limit) or {}
+            return {"seedVideoId": videoId, "source": "ytmusicapi",
+                    "tracks": [normalize_song(t)
+                               for t in watch.get("tracks") or []][:limit]}
+        return guard(load)
+
+    @app.get("/api/related/{video_id}")
+    def related(video_id: str, limit: int = Query(default=20, ge=1, le=100)):
+        found = try_verome(lambda v: v.related(video_id, limit=limit))
+        if found is not None:
+            return found
+        def load():
+            watch = public_client().get_watch_playlist(
+                videoId=video_id, limit=limit + 1) or {}
+            tracks = [normalize_song(t) for t in watch.get("tracks") or []
+                      if t.get("videoId") != video_id]
+            return {"seedVideoId": video_id, "source": "ytmusicapi",
+                    "tracks": tracks[:limit]}
+        return guard(load)
+
+    @app.get("/api/top/artists")
+    def top_artists(country: Optional[str] = None,
+                    limit: int = Query(default=20, ge=1, le=100)):
+        found = try_verome(lambda v: v.top_artists(country, limit=limit))
+        if found is not None:
+            return found
+        def load():
+            q = f"{country} artists" if country else "top artists"
+            results = public_client().search(q, filter="artists", limit=limit)
+            return {"country": country, "source": "ytmusicapi",
+                    "artists": [normalize_artist(r) for r in results]}
+        return guard(load)
+
+    @app.get("/api/top/tracks")
+    def top_tracks(country: Optional[str] = None,
+                   limit: int = Query(default=20, ge=1, le=100)):
+        found = try_verome(lambda v: v.top_tracks(country, limit=limit))
+        if found is not None:
+            return found
+        return trending(country=country or "IN", limit=limit)
+
     @app.get("/api/featured-albums")
-    def featured_albums(limit: int = Query(default=20, ge=1, le=50)):
-        """Real albums for Home/Search/Library.
+    def featured_albums(limit: int = Query(default=20, ge=1, le=50),
+                        languages: Optional[str] = Query(default=None, max_length=1000),
+                        artists: Optional[str] = Query(default=None, max_length=1000)):
+        """Official artist albums for Home/Search/Library, newest first.
 
         ytmusicapi has no get_new_releases in this version, so aggregate
-        album search across popular catalogues, dedupe, newest first.
+        album search (filter='albums') across catalogues, dropping
+        compilations / random uploads (see is_official_artist_album) and
+        deduping by id/title. Personalize with ?languages=telugu,tamil
+        and/or ?artists=Arijit Singh,Anirudh — when either is given, only
+        those catalogues/artists are searched instead of the defaults.
+        Partial search failures degrade to fewer albums.
         """
-        queries = ["bollywood hits", "arijit singh", "punjabi hits",
-                   "tamil hits", "telugu hits", "english pop hits"]
+        langs, names = parse_csv_param(languages), parse_csv_param(artists)
+        if not langs and not names:
+            langs = ["bollywood", "punjabi", "tamil", "telugu", "english"]
+            names = ["Arijit Singh"]
+        sources = personalized_sources(langs, names)
+
         def load():
-            client = public_client()
-            seen, albums = set(), []
-            for q in queries:
-                for item in client.search(q, filter="albums", limit=10) or []:
-                    album = normalize_album(item)
-                    if album["id"] and album["id"] not in seen:
-                        seen.add(album["id"])
-                        albums.append(album)
+            albums = None
+            verome = verome_client()
+            if verome is not None:
+                try:
+                    _, found = collect_official_albums(
+                        VeromeSearchAdapter(verome), sources,
+                        per_query_limit=max(10, limit))
+                    albums = found or None  # empty -> ytmusicapi fallback
+                except Exception:
+                    albums = None
+            if albums is None:
+                _, albums = collect_official_albums(
+                    public_client(), sources, per_query_limit=max(10, limit))
             def year_key(a):
                 try:
                     return int(a.get("year") or 0)
                 except (TypeError, ValueError):
                     return 0
             albums.sort(key=year_key, reverse=True)
-            return {"albums": albums[:limit]}
+            return {"albums": albums[:limit],
+                    "languages": [s["language"] for s in sources if s["language"]],
+                    "artists": [s["artist"] for s in sources if s["artist"]],
+                    "queries": [s["query"] for s in sources]}
         return guard(load)
 
     @app.get("/api/movie-hits")
     def movie_hits(limit: int = Query(default=12, ge=1, le=50),
                    language: Optional[str] = Query(
-                       default=None, pattern="^(bollywood|telugu|tamil)$")):
-        """Real movie-hit albums/playlists for the current month, per
-        language (Bollywood / Telugu / Tamil). Partial failures degrade to
-        fewer sections; only a total upstream failure is a 502."""
+                       default=None, pattern="^(bollywood|telugu|tamil)$"),
+                   languages: Optional[str] = Query(default=None, max_length=1000),
+                   artists: Optional[str] = Query(default=None, max_length=1000)):
+        """Official movie albums for the current month, per language
+        (Bollywood / Telugu / Tamil by default).
+
+        Album search only (filter='albums'), filtered to official artist
+        albums and deduped by id/title; "playlists" stays in the shape
+        but is empty. Personalize with ?languages=telugu,malayalam and/or
+        ?artists=Anirudh (the legacy single ?language= still works and is
+        merged in); when any are given, only those are searched. Partial
+        failures degrade to fewer sections; only a total upstream failure
+        is a 502.
+        """
         now = datetime.now(timezone.utc)
         month, year = now.strftime("%B"), now.year
-        catalogues = [("Bollywood", f"bollywood movie hits {month} {year}"),
-                      ("Telugu", f"telugu movie hits {month} {year}"),
-                      ("Tamil", f"tamil movie hits {month} {year}")]
-        if language:
-            catalogues = [c for c in catalogues if c[0].lower() == language]
+        langs = parse_csv_param(languages)
+        if language and language not in [lang.lower() for lang in langs]:
+            langs.insert(0, language)
+        names = parse_csv_param(artists)
+        if not langs and not names:
+            langs = ["bollywood", "telugu", "tamil"]
+        sources = personalized_sources(langs, names, movie=True,
+                                       month=month, year=year)
 
         def load():
-            client = public_client()
-            sections, albums, playlists = [], [], []
-            seen_albums, seen_playlists, failures = set(), set(), 0
-            for name, query in catalogues:
-                section = {"language": name, "query": query,
-                           "albums": [], "playlists": []}
-                for kind, sink, seen in (("albums", albums, seen_albums),
-                                         ("playlists", playlists, seen_playlists)):
-                    try:
-                        results = client.search(query, filter=kind, limit=limit) or []
-                    except Exception:
-                        failures += 1
-                        continue
-                    wanted = "album" if kind == "albums" else "playlist"
-                    for item in results:
-                        normalized = normalize_search_result(item)
-                        if normalized.get("type") != wanted or not normalized.get("id"):
-                            continue
-                        section[kind].append(normalized)
-                        if normalized["id"] not in seen:
-                            seen.add(normalized["id"])
-                            sink.append(normalized)
-                sections.append(section)
-            if failures and not albums and not playlists:
-                raise RuntimeError("movie-hits search failed for every catalogue")
+            sections = albums = None
+            verome = verome_client()
+            if verome is not None:
+                try:
+                    found_sections, found = collect_official_albums(
+                        VeromeSearchAdapter(verome), sources,
+                        per_query_limit=limit)
+                    if found:
+                        sections, albums = found_sections, found
+                except Exception:
+                    sections = albums = None
+            if albums is None:
+                sections, albums = collect_official_albums(
+                    public_client(), sources, per_query_limit=limit)
             return {"month": month, "year": year, "sections": sections,
-                    "albums": albums[:limit * len(catalogues)],
-                    "playlists": playlists[:limit * len(catalogues)]}
+                    "albums": albums[:limit * len(sources)],
+                    "playlists": [],
+                    "languages": [s["language"] for s in sources if s["language"]],
+                    "artists": [s["artist"] for s in sources if s["artist"]],
+                    "queries": [s["query"] for s in sources]}
         return guard(load)
 
-    # ------------------------------- auth -------------------------------- #
-    @app.get("/api/auth/status")
+    # -------------------- auth (deprecated: Google) ---------------------- #
+    @app.get("/api/auth/status", deprecated=True)
     def auth_status(response: Response,
                     tunely_session: Optional[str] = Cookie(default=None)):
         sid = session_id(response, tunely_session)
@@ -500,7 +837,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                 "linked": bool(rec.get("token")),
                 "pending": bool(rec.get("pending"))}
 
-    @app.post("/api/auth/start")
+    @app.post("/api/auth/start", deprecated=True)
     def auth_start(response: Response,
                    tunely_session: Optional[str] = Cookie(default=None)):
         if not auth_configured():
@@ -534,7 +871,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                 "expiresIn": expires_in, "interval": interval,
                 "next": "Open verificationUrl, enter userCode, approve, then POST /api/auth/poll."}
 
-    @app.post("/api/auth/poll")
+    @app.post("/api/auth/poll", deprecated=True)
     def auth_poll(tunely_session: Optional[str] = Cookie(default=None)):
         if not tunely_session:
             raise HTTPException(401, "No session. POST /api/auth/start first.")
@@ -564,21 +901,160 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         store.update(tunely_session, token=token, pending=None)
         return {"linked": True, "status": "linked"}
 
-    @app.post("/api/auth/logout")
+    @app.post("/api/auth/logout", deprecated=True)
     def auth_logout(tunely_session: Optional[str] = Cookie(default=None)):
         if tunely_session:
             store.clear_token(tunely_session)
         return {"linked": False}
 
-    # ------------------------------ library ------------------------------ #
-    @app.get("/api/library/playlists")
+
+    # ------------------------------ discord ------------------------------ #
+    # OAuth2 identify linking + presence payload builder (app/discord.py).
+    # The signed `state` carries the session id (HMAC) because the OAuth
+    # redirect lands in a browser that may not hold the app's session
+    # cookie; the app can poll /api/discord/status?state=... afterwards.
+    def _discord_state_key() -> bytes:
+        secret = (os.getenv("TUNELY_SESSION_SECRET", "").strip()
+                  or os.getenv("DISCORD_CLIENT_SECRET", "").strip()
+                  or "tunely-dev")
+        return secret.encode()
+
+    def _make_discord_state(sid: str, nonce: str) -> str:
+        payload = f"{sid}.{nonce}"
+        sig = hmac.new(_discord_state_key(), payload.encode(),
+                       hashlib.sha256).hexdigest()[:32]
+        return f"{payload}.{sig}"
+
+    def _parse_discord_state(state: Optional[str]) -> Optional[tuple[str, str]]:
+        parts = (state or "").split(".")
+        if len(parts) != 3:
+            return None
+        sid, nonce, sig = parts
+        expected = hmac.new(_discord_state_key(), f"{sid}.{nonce}".encode(),
+                            hashlib.sha256).hexdigest()[:32]
+        return (sid, nonce) if hmac.compare_digest(sig, expected) else None
+
+    def _require_discord():
+        client = app.state.discord_client_factory()
+        if not client.configured:
+            raise HTTPException(503, "Discord linking is not configured on "
+                "the server. Set DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET "
+                "and DISCORD_REDIRECT_URI in backend/.env (see "
+                "backend/README.md).")
+        return client
+
+    @app.get("/api/discord/status")
+    def discord_status(response: Response,
+                       state: Optional[str] = Query(default=None),
+                       tunely_session: Optional[str] = Cookie(default=None)):
+        sid = tunely_session
+        parsed = _parse_discord_state(state)
+        if parsed:
+            sid = parsed[0]
+        sid = session_id(response, sid)
+        rec = store.get(sid)
+        discord = rec.get("discord") or {}
+        return {"configured": discord_configured(),
+                "linked": bool(discord.get("user")),
+                "user": public_user(discord.get("user")),
+                "presence": rec.get("discord_presence"),
+                "nowPlaying": rec.get("now_playing")}
+
+    @app.get("/api/discord/start")
+    def discord_start(response: Response,
+                      tunely_session: Optional[str] = Cookie(default=None)):
+        client = _require_discord()
+        sid = session_id(response, tunely_session)
+        nonce = secrets.token_urlsafe(16)
+        store.update(sid, discord_state_nonce=nonce,
+                     discord_state_expires_at=time.time() + 600)
+        state = _make_discord_state(sid, nonce)
+        auth_url = client.auth_url(state)
+        return {"authUrl": auth_url, "url": auth_url, "state": state,
+                "expiresIn": 600,
+                "next": "Open authUrl, approve, then poll "
+                        "GET /api/discord/status?state=<state>."}
+
+    def _discord_callback(code: Optional[str], state: Optional[str],
+                          response: Response):
+        client = _require_discord()
+        if not code:
+            raise HTTPException(400, "Missing Discord authorization code.")
+        parsed = _parse_discord_state(state)
+        if not parsed:
+            raise HTTPException(400, "Invalid or missing Discord state. "
+                                     "Start again via GET /api/discord/start.")
+        sid, nonce = parsed
+        rec = store.get(sid)
+        if rec.get("discord_state_nonce") != nonce or \
+                time.time() > rec.get("discord_state_expires_at", 0):
+            raise HTTPException(400, "Discord linking state expired or "
+                                     "already used. Start again via "
+                                     "GET /api/discord/start.")
+        try:
+            token = client.exchange_code(code)
+            user = client.fetch_user(token["access_token"])
+        except DiscordError as e:
+            raise HTTPException(e.status, str(e)) from e
+        store.update(sid, discord={"user": user, "token": token},
+                     discord_state_nonce=None, discord_state_expires_at=None)
+        response.set_cookie(SESSION_COOKIE, sid, httponly=True, path="/",
+                            samesite="lax",
+                            secure=bool(os.getenv("VERCEL")),
+                            max_age=60 * 60 * 24 * 30)
+        return {"linked": True, "user": public_user(user)}
+
+    @app.get("/api/discord/callback")
+    def discord_callback_get(response: Response,
+                             code: Optional[str] = Query(default=None),
+                             state: Optional[str] = Query(default=None)):
+        return _discord_callback(code, state, response)
+
+    @app.post("/api/discord/callback")
+    def discord_callback_post(response: Response,
+                              body: dict = Body(default={})):
+        return _discord_callback(body.get("code"), body.get("state"), response)
+
+    @app.post("/api/discord/logout")
+    def discord_logout(tunely_session: Optional[str] = Cookie(default=None)):
+        if tunely_session:
+            store.update(tunely_session, discord=None,
+                         discord_presence=None, now_playing=None)
+        return {"linked": False}
+
+    @app.post("/api/discord/presence")
+    def discord_presence(response: Response, body: dict = Body(default={}),
+                         tunely_session: Optional[str] = Cookie(default=None)):
+        """Store now-playing for this session; return the Discord
+        activity payload ("Listening to Tunely") for the client to apply
+        via RPC/gateway. {isPlaying: false} (or no title) clears it.
+        Works without Discord env/linked account: it is a pure builder
+        + per-session store; `linked` reports account state."""
+        sid = session_id(response, tunely_session)
+        presence = build_presence(body or {})
+        rec = store.get(sid)
+        store.update(sid, discord_presence=presence,
+                     now_playing=body if presence else None)
+        return {"ok": True,
+                "linked": bool((rec.get("discord") or {}).get("user")),
+                "configured": discord_configured(),
+                "presence": presence, "activity": presence}
+
+    @app.get("/api/discord/presence")
+    def discord_presence_get(tunely_session: Optional[str] = Cookie(default=None)):
+        rec = store.get(tunely_session) if tunely_session else {}
+        return {"presence": rec.get("discord_presence"),
+                "nowPlaying": rec.get("now_playing")}
+
+    # ------------------------------ library (deprecated) ----------------- #
+    @app.get("/api/library/playlists", deprecated=True)
     def library_playlists(limit: int = Query(default=50, ge=1, le=200),
                           tunely_session: Optional[str] = Cookie(default=None)):
         client = authed_client(tunely_session)
         raw = guard(lambda: client.get_library_playlists(limit=limit))
         return {"playlists": [normalize_playlist(p) for p in raw]}
 
-    @app.get("/api/library/liked")
+    @app.get("/api/library/liked", deprecated=True)
     def library_liked(limit: int = Query(default=100, ge=1, le=500),
                       tunely_session: Optional[str] = Cookie(default=None)):
         client = authed_client(tunely_session)
@@ -586,34 +1062,34 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         tracks = raw.get("tracks", []) if isinstance(raw, dict) else raw
         return {"tracks": [normalize_song(t) for t in tracks]}
 
-    @app.get("/api/library/songs")
+    @app.get("/api/library/songs", deprecated=True)
     def library_songs(limit: int = Query(default=50, ge=1, le=500),
                       tunely_session: Optional[str] = Cookie(default=None)):
         client = authed_client(tunely_session)
         raw = guard(lambda: client.get_library_songs(limit=limit))
         return {"tracks": [normalize_song(t) for t in raw]}
 
-    @app.get("/api/library/albums")
+    @app.get("/api/library/albums", deprecated=True)
     def library_albums(limit: int = Query(default=50, ge=1, le=200),
                        tunely_session: Optional[str] = Cookie(default=None)):
         client = authed_client(tunely_session)
         raw = guard(lambda: client.get_library_albums(limit=limit))
         return {"albums": [normalize_album(a) for a in raw]}
 
-    @app.get("/api/library/artists")
+    @app.get("/api/library/artists", deprecated=True)
     def library_artists(limit: int = Query(default=50, ge=1, le=200),
                         tunely_session: Optional[str] = Cookie(default=None)):
         client = authed_client(tunely_session)
         raw = guard(lambda: client.get_library_artists(limit=limit))
         return {"artists": [normalize_artist(a) for a in raw]}
 
-    @app.get("/api/library/history")
+    @app.get("/api/library/history", deprecated=True)
     def library_history(tunely_session: Optional[str] = Cookie(default=None)):
         client = authed_client(tunely_session)
         raw = guard(lambda: client.get_history())
         return {"tracks": [normalize_song(t) for t in raw]}
 
-    @app.post("/api/library/playlists", status_code=201)
+    @app.post("/api/library/playlists", status_code=201, deprecated=True)
     def create_playlist(body: CreatePlaylistBody,
                         tunely_session: Optional[str] = Cookie(default=None)):
         if body.privacy not in ("PRIVATE", "PUBLIC", "UNLISTED"):
@@ -627,7 +1103,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         return {"id": playlist_id, "title": body.title, "privacy": body.privacy,
                 "raw": result if not isinstance(result, str) else None}
 
-    @app.post("/api/library/playlists/{playlist_id}/items")
+    @app.post("/api/library/playlists/{playlist_id}/items", deprecated=True)
     def add_items(playlist_id: str, body: PlaylistItemsBody,
                   tunely_session: Optional[str] = Cookie(default=None)):
         if not body.videoIds:
@@ -636,7 +1112,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         result = guard(lambda: client.add_playlist_items(playlist_id, body.videoIds))
         return {"ok": True, "playlistId": playlist_id, "added": body.videoIds, "raw": result}
 
-    @app.delete("/api/library/playlists/{playlist_id}/items")
+    @app.delete("/api/library/playlists/{playlist_id}/items", deprecated=True)
     def remove_items(playlist_id: str, body: PlaylistItemsBody,
                      tunely_session: Optional[str] = Cookie(default=None)):
         videos = body.items or [{"videoId": v} for v in body.videoIds]
@@ -646,7 +1122,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         result = guard(lambda: client.remove_playlist_items(playlist_id, videos))
         return {"ok": True, "playlistId": playlist_id, "removed": videos, "raw": result}
 
-    @app.post("/api/library/songs/{video_id}/like")
+    @app.post("/api/library/songs/{video_id}/like", deprecated=True)
     def like_song(video_id: str, body: LikeBody = LikeBody(),
                   tunely_session: Optional[str] = Cookie(default=None)):
         if body.rating not in ("LIKE", "DISLIKE", "INDIFFERENT"):
@@ -656,7 +1132,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         result = guard(lambda: client.rate_song(video_id, LikeStatus[body.rating]))
         return {"ok": True, "videoId": video_id, "rating": body.rating, "raw": result}
 
-    @app.post("/api/library/playlists/{playlist_id}/like")
+    @app.post("/api/library/playlists/{playlist_id}/like", deprecated=True)
     def like_playlist(playlist_id: str, body: LikeBody = LikeBody(),
                       tunely_session: Optional[str] = Cookie(default=None)):
         if body.rating not in ("LIKE", "DISLIKE", "INDIFFERENT"):

@@ -56,3 +56,19 @@ struct Lyrics: Hashable {
         lines.isEmpty && (text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 }
+
+/// Discord linking state from `GET /api/discord/status`, mirroring the
+/// Expo app's Profile → Discord section. Linking is server-side OAuth;
+/// the app never sees Discord tokens. `configured == false` means the
+/// backend has no Discord application set up yet; `nil` means unknown.
+struct DiscordStatus: Equatable {
+    var linked = false
+    var configured: Bool?
+    var username: String?
+    var displayName: String?
+    var avatarURL: URL?
+
+    var displayLabel: String {
+        displayName ?? username ?? "Discord"
+    }
+}

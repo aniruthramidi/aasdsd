@@ -1,110 +1,49 @@
 import { Ionicons } from '@expo/vector-icons';
 import { FlashList } from '@shopify/flash-list';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
-  ActivityIndicator, Modal, Pressable, RefreshControl, StyleSheet, Text, TextInput, View,
+  Modal, Pressable, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArtworkTile } from '@/components/ArtworkTile';
 import { EmptyState } from '@/components/EmptyState';
-import { SkeletonRows } from '@/components/Skeleton';
 import { TrackRow } from '@/components/TrackRow';
-import { tunelyApi } from '@/services/api';
 import { useLibraryStore } from '@/stores/useLibraryStore';
-import { useBackendUrl } from '@/stores/useSettingsStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
-import type { Album, Playlist, Track } from '@/types/music';
+import type { Playlist, Track } from '@/types/music';
 
-type FilterTab = 'playlists' | 'albums' | 'liked';
+type FilterTab = 'playlists' | 'liked';
 
+/**
+ * Local-only library: playlists and likes created in Tunely and saved
+ * on this device. There is no YouTube account linking, so nothing here
+ * is fetched from (or synced to) a YouTube library.
+ */
 export default function LibraryScreen() {
-  const backendUrl = useBackendUrl();
   const playlists = useLibraryStore((s) => s.playlists);
   const likedTrackIds = useLibraryStore((s) => s.likedTrackIds);
   const remoteTracksById = useLibraryStore((s) => s.remoteTracksById);
   const createPlaylist = useLibraryStore((s) => s.createPlaylist);
-  const cacheRemotePlaylists = useLibraryStore((s) => s.cacheRemotePlaylists);
-  const cacheRemoteTracks = useLibraryStore((s) => s.cacheRemoteTracks);
 
   const [tab, setTab] = useState<FilterTab>('playlists');
-  const [remotePlaylists, setRemotePlaylists] = useState<Playlist[] | null>(null);
-  const [remoteLiked, setRemoteLiked] = useState<Track[] | null>(null);
-  const [albums, setAlbums] = useState<Album[] | null>(null);
-  const [albumsAreLibrary, setAlbumsAreLibrary] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
-  const [creating, setCreating] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
   const [draftDescription, setDraftDescription] = useState('');
 
-  const loadRemote = useCallback(async () => {
-    if (!backendUrl) return;
-    try {
-      const status = await tunelyApi.authStatus();
-      if (!status.linked) {
-        setRemotePlaylists(null); setRemoteLiked(null);
-        setNotice('YouTube account not linked yet — showing real featured albums and playlists you create here. Link it in Profile for your own library.');
-        const featured = await tunelyApi.featuredAlbums(20).catch(() => []);
-        setAlbums(featured); setAlbumsAreLibrary(false);
-        return;
-      }
-      const [pls, liked, libraryAlbums] = await Promise.all([
-        tunelyApi.libraryPlaylists(), tunelyApi.likedSongs(),
-        tunelyApi.libraryAlbums().catch(() => [] as Album[]),
-      ]);
-      setRemotePlaylists(pls); setRemoteLiked(liked); setNotice(null);
-      setAlbums(libraryAlbums); setAlbumsAreLibrary(true);
-      cacheRemotePlaylists(pls); cacheRemoteTracks(liked);
-    } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Could not load your YouTube library.');
-    }
-  }, [backendUrl, cacheRemotePlaylists, cacheRemoteTracks]);
-
-  useEffect(() => { const t = setTimeout(() => void loadRemote(), 0); return () => clearTimeout(t); }, [loadRemote]);
-
-  const onRefresh = useCallback(async () => {
-    setRefreshing(true); await loadRemote(); setRefreshing(false);
-  }, [loadRemote]);
-
   const localPlaylists = playlists.filter((pl) => !pl.isSystem);
-  const shownPlaylists = remotePlaylists ?? localPlaylists;
-  const loading = Boolean(backendUrl && !remotePlaylists && !notice);
   const likedTracks = useMemo(
     () => likedTrackIds
       .map((id) => remoteTracksById[id])
       .filter((t): t is Track => Boolean(t)),
     [likedTrackIds, remoteTracksById],
   );
-  const shownLiked = remoteLiked ?? likedTracks;
 
-  const handleCreatePlaylist = async () => {
-    const title = draftTitle.trim() || 'Untitled Playlist';
-    setCreating(true);
-    try {
-      if (remotePlaylists) {
-        const { id } = await tunelyApi.createPlaylist(title, draftDescription);
-        await loadRemote();
-        setComposerOpen(false); setDraftTitle(''); setDraftDescription('');
-        router.push({ pathname: '/playlist/[id]', params: { id } });
-      } else {
-        const created = createPlaylist(title, draftDescription);
-        setComposerOpen(false); setDraftTitle(''); setDraftDescription('');
-        router.push({ pathname: '/playlist/[id]', params: { id: created.id } });
-      }
-    } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Could not create playlist.');
-      setComposerOpen(false);
-    } finally {
-      setCreating(false);
-    }
+  const handleCreatePlaylist = () => {
+    const created = createPlaylist(draftTitle.trim() || 'Untitled Playlist', draftDescription);
+    setComposerOpen(false); setDraftTitle(''); setDraftDescription('');
+    router.push({ pathname: '/playlist/[id]', params: { id: created.id } });
   };
-
-  const refreshControl = (
-    <RefreshControl refreshing={refreshing} onRefresh={onRefresh}
-      tintColor={colors.accent} colors={[colors.accent]} />
-  );
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -112,7 +51,7 @@ export default function LibraryScreen() {
         <View style={styles.bannerCopy}>
           <Text style={styles.bannerTitle}>Library</Text>
           <Text numberOfLines={1} style={styles.bannerSubtitle}>
-            {`${shownPlaylists.length} playlists · ${shownLiked.length} liked${remotePlaylists ? ' · YouTube' : ' · On device'}`}
+            {`${localPlaylists.length} playlists · ${likedTracks.length} liked · On this device`}
           </Text>
         </View>
         <View style={styles.bannerActions}>
@@ -131,87 +70,48 @@ export default function LibraryScreen() {
       </View>
 
       <View style={styles.segmented}>
-        {(['playlists', 'albums', 'liked'] as FilterTab[]).map((key) => (
+        {(['playlists', 'liked'] as FilterTab[]).map((key) => (
           <Pressable key={key} onPress={() => setTab(key)}
             style={[styles.segmentBtn, tab === key && styles.segmentActive]}>
             <Text style={[styles.segmentText, tab === key && styles.segmentTextActive]}>
               {key === 'playlists'
-                ? `Playlists (${shownPlaylists.length})`
-                : key === 'albums'
-                  ? `Albums (${albums?.length ?? 0})`
-                  : `Liked (${shownLiked.length})`}
+                ? `Playlists (${localPlaylists.length})`
+                : `Liked (${likedTracks.length})`}
             </Text>
           </Pressable>
         ))}
       </View>
 
-      {notice ? (
-        <Pressable onPress={() => router.push('/(tabs)/profile')} style={styles.notice}>
-          <Ionicons name="information-circle-outline" size={18} color={colors.warning} />
-          <Text style={styles.noticeText}>{notice}</Text>
-          <Text style={styles.noticeAction}>Open</Text>
-        </Pressable>
-      ) : null}
+      <Text style={styles.localHint}>
+        Playlists and likes are saved on this device only.
+      </Text>
 
-      {loading && !remotePlaylists && backendUrl ? (
-        <SkeletonRows count={6} />
-      ) : tab === 'albums' ? (
+      {tab === 'playlists' ? (
         <FlashList
-          data={albums ?? []}
+          data={localPlaylists}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
-          refreshControl={refreshControl}
-          ListHeaderComponent={
-            albums && albums.length > 0 ? (
-              <Text style={styles.albumsHint}>
-                {albumsAreLibrary
-                  ? 'Albums in your linked YouTube library'
-                  : 'Real featured albums from YouTube Music'}
-              </Text>
-            ) : null
-          }
-          renderItem={({ item }) => (
-            <AlbumRow album={item}
-              onPress={() => router.push({ pathname: '/album/[id]', params: { id: item.id } })} />
-          )}
-          ListEmptyComponent={
-            albums === null && backendUrl ? (
-              <SkeletonRows count={6} />
-            ) : (
-              <EmptyState icon="disc-outline" title="No albums yet"
-                description="Link your YouTube account in Profile, or search for an album." />
-            )
-          }
-        />
-      ) : tab === 'playlists' ? (
-        <FlashList
-          data={shownPlaylists}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          refreshControl={refreshControl}
           renderItem={({ item }) => (
             <PlaylistRow playlist={item}
               onPress={() => router.push({ pathname: '/playlist/[id]', params: { id: item.id } })} />
           )}
           ListEmptyComponent={
             <EmptyState icon="albums-outline" title="No playlists yet"
-              description="Create your first playlist with the + button."
+              description="Create your first playlist with the + button. It stays on this device."
               actionLabel="Create playlist" onAction={() => setComposerOpen(true)} />
           }
         />
       ) : (
         <FlashList
-          data={shownLiked}
+          data={likedTracks}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
-          refreshControl={refreshControl}
-          renderItem={({ item }) => <TrackRow track={item} contextQueue={shownLiked} />}
+          renderItem={({ item }) => <TrackRow track={item} contextQueue={likedTracks} />}
           ListEmptyComponent={
             <EmptyState icon="heart-outline" title="No liked tracks yet"
-              description="Tap the heart icon on any track to save it here." />
+              description="Tap the heart icon on any track to save it here, on this device." />
           }
         />
       )}
@@ -222,7 +122,7 @@ export default function LibraryScreen() {
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>New Playlist</Text>
             <Text style={styles.modalSubtitle}>
-              {remotePlaylists ? 'Created on your linked YouTube account.' : 'Created on this device.'}
+              Created and saved on this device.
             </Text>
             <TextInput value={draftTitle} onChangeText={setDraftTitle}
               placeholder="Playlist title" placeholderTextColor={colors.textMuted}
@@ -234,36 +134,15 @@ export default function LibraryScreen() {
               <Pressable onPress={() => setComposerOpen(false)} style={styles.modalCancel}>
                 <Text style={styles.modalCancelText}>Cancel</Text>
               </Pressable>
-              <Pressable onPress={() => void handleCreatePlaylist()} disabled={creating}
+              <Pressable onPress={handleCreatePlaylist}
                 style={({ pressed }) => [styles.modalConfirm, pressed && styles.pressed]}>
-                {creating
-                  ? <ActivityIndicator size="small" color={colors.accentText} />
-                  : <Text style={styles.modalConfirmText}>Create</Text>}
+                <Text style={styles.modalConfirmText}>Create</Text>
               </Pressable>
             </View>
           </View>
         </View>
       </Modal>
     </SafeAreaView>
-  );
-}
-
-function AlbumRow({ album, onPress }: { album: Album; onPress: () => void }) {
-  return (
-    <Pressable onPress={onPress} android_ripple={{ color: colors.surfacePressed }}
-      style={({ pressed }) => [styles.playlistRow, pressed && styles.rowPressed]}
-      accessibilityRole="button" accessibilityLabel={`Open album ${album.title}`}>
-      <ArtworkTile
-        artwork={{ primary: '#163A3E', secondary: '#0A84FF', glow: '#536DFE', icon: 'disc' }}
-        size={58} borderRadius={12} showRing={false} thumbnailUrl={album.thumbnailUrl} />
-      <View style={styles.playlistMeta}>
-        <Text numberOfLines={1} style={styles.playlistTitle}>{album.title}</Text>
-        <Text numberOfLines={1} style={styles.playlistSubtitle}>
-          {album.artist}{album.year ? ` · ${album.year}` : ''}
-        </Text>
-      </View>
-      <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
-    </Pressable>
   );
 }
 
@@ -277,11 +156,9 @@ function PlaylistRow({ playlist, onPress }: { playlist: Playlist; onPress: () =>
       <View style={styles.playlistMeta}>
         <Text numberOfLines={1} style={styles.playlistTitle}>{playlist.title}</Text>
         <Text numberOfLines={1} style={styles.playlistSubtitle}>
-          {playlist.trackCount ?? playlist.trackIds.length} tracks · {playlist.updatedLabel}
+          {playlist.trackIds.length} tracks · {playlist.updatedLabel}
         </Text>
       </View>
-      {playlist.source === 'youtube'
-        ? <Ionicons name="logo-youtube" size={16} color={colors.danger} /> : null}
       <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
     </Pressable>
   );
@@ -317,19 +194,11 @@ const styles = StyleSheet.create({
   segmentActive: { backgroundColor: colors.surfaceElevated },
   segmentText: { ...typography.caption, fontSize: 13, fontWeight: '600', color: colors.textMuted, textAlign: 'center' },
   segmentTextActive: { color: colors.textPrimary },
-  notice: {
-    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
-    marginHorizontal: spacing.xl, marginBottom: spacing.md, padding: spacing.md,
-    backgroundColor: 'rgba(255, 181, 71, 0.08)', borderRadius: radii.md,
-    borderWidth: 1, borderColor: 'rgba(255, 181, 71, 0.25)',
-  },
-  noticeText: { ...typography.caption, color: colors.textSecondary, flex: 1, lineHeight: 17 },
-  noticeAction: { ...typography.caption, color: colors.accent, fontWeight: '700' },
-  listContent: { paddingBottom: 190 },
-  albumsHint: {
+  localHint: {
     ...typography.caption, color: colors.textMuted,
     paddingHorizontal: spacing.xl, paddingBottom: spacing.sm,
   },
+  listContent: { paddingBottom: 190 },
   playlistRow: {
     flexDirection: 'row', alignItems: 'center',
     paddingHorizontal: spacing.xl, paddingVertical: spacing.sm + 2, gap: spacing.md,

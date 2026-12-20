@@ -53,6 +53,8 @@ class FakeOAuth:
 def make_client(tmp_path, authed=None):
     app = create_app(data_dir=tmp_path)
     fake = authed or FakeAuthed()
+    app.state.verome_client_factory = lambda: None  # offline: ytmusicapi path
+    app.state.lrcapi_fetcher = lambda *a: None
     app.state.public_client_factory = lambda: FakePublic()
     app.state.authed_client_factory = lambda token: fake
     app.state.oauth_factory = lambda: FakeOAuth()

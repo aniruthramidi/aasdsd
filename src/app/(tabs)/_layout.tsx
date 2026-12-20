@@ -63,6 +63,15 @@ export default function TabsLayout() {
           }}
         />
         <Tabs.Screen
+          name="lyrics"
+          options={{
+            title: 'Lyrics',
+            tabBarIcon: ({ focused }) => (
+              <Ionicons name={focused ? 'mic' : 'mic-outline'} size={22} color={focused ? colors.accent : colors.textMuted} />
+            ),
+          }}
+        />
+        <Tabs.Screen
           name="library"
           options={{
             title: 'Library',

@@ -12,6 +12,7 @@ import {
   TRENDING_PLAYLIST_ID, tunelyApi, type MovieHits,
 } from '@/services/api';
 import { useLibraryStore } from '@/stores/useLibraryStore';
+import { useOnboardingStore } from '@/stores/useOnboardingStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { useBackendUrl } from '@/stores/useSettingsStore';
 import { spacing } from '@/theme/tokens';
@@ -53,6 +54,12 @@ export default function HomeScreen() {
   const cacheRemotePlaylists = useLibraryStore((state) => state.cacheRemotePlaylists);
   const playTrack = usePlayerStore((state) => state.playTrack);
   const backendUrl = useBackendUrl();
+  const preferredLanguages = useOnboardingStore((state) => state.languages);
+  const favouriteArtists = useOnboardingStore((state) => state.favouriteArtists);
+  // Onboarding preferences personalise Home; joined keys keep `load`
+  // stable unless the actual selection changes.
+  const languagesKey = JSON.stringify(preferredLanguages);
+  const artistsKey = JSON.stringify(favouriteArtists.map((artist) => artist.name));
 
   const monthLabel = useMemo(
     () => new Date().toLocaleString('en', { month: 'long' }),
@@ -71,10 +78,14 @@ export default function HomeScreen() {
 
   const load = useCallback(async () => {
     if (!backendUrl) return;
+    const prefs = {
+      languages: JSON.parse(languagesKey) as string[],
+      artists: JSON.parse(artistsKey) as string[],
+    };
     const [hitsResult, trendingResult, featuredResult] = await Promise.allSettled([
-      tunelyApi.movieHits(monthLabel),
+      tunelyApi.movieHits(monthLabel, prefs),
       tunelyApi.charts('IN'),
-      tunelyApi.featuredAlbums(24),
+      tunelyApi.featuredAlbums(24, prefs),
     ]);
     if (hitsResult.status === 'fulfilled') {
       setMovieHits(hitsResult.value);
@@ -108,7 +119,7 @@ export default function HomeScreen() {
           : 'Could not load albums.',
       );
     }
-  }, [backendUrl, cacheRemotePlaylists, cacheRemoteTracks, monthLabel]);
+  }, [backendUrl, cacheRemotePlaylists, cacheRemoteTracks, monthLabel, languagesKey, artistsKey]);
 
   useEffect(() => {
     const t = setTimeout(() => void load(), 0);

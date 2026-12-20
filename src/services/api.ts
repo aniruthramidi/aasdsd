@@ -2,8 +2,10 @@
  * Tunely backend client (FastAPI + ytmusicapi, see /backend).
  * Backend URL comes from in-app Settings (persisted), defaulting to
  * the hosted Tunely backend. No .env file is needed to launch.
- * Google/YouTube tokens never reach the app: linking happens server-side
- * via the device flow; the app only holds the backend session cookie.
+ * There is no YouTube account linking: search/playback use the public
+ * catalogue and the library (playlists, likes) lives on this device.
+ * Discord linking is server-side; the app only holds the backend
+ * session cookie and never sees Discord tokens.
  */
 import { getBackendUrl } from '@/stores/useSettingsStore';
 import type { Album, Playlist, Track } from '@/types/music';
@@ -37,6 +39,16 @@ export type SearchFilter = 'songs' | 'albums' | 'artists' | 'playlists';
 
 const TIMEOUT_MS = 45_000; // Render free tier cold starts can take ~30s.
 
+/** API failure carrying the HTTP status, for callers that branch on it. */
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const base = getBackendUrl();
   if (!base) throw new Error('No backend URL set. Add one in Profile → Settings.');
@@ -50,7 +62,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...init,
     });
     const data = (await res.json().catch(() => ({}))) as T & { detail?: string };
-    if (!res.ok) throw new Error(data.detail ?? `Tunely API error ${res.status}`);
+    if (!res.ok) throw new ApiError(data.detail ?? `Tunely API error ${res.status}`, res.status);
     return data;
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
@@ -222,6 +234,31 @@ export interface MovieHits {
   playlists: Playlist[];
 }
 
+/**
+ * Onboarding preferences forwarded to personalised endpoints as
+ * `?languages=Hindi,Telugu&artists=Arijit Singh,...`. Both params are
+ * optional and omitted when empty, so older backends keep working.
+ */
+export interface PersonalizationPrefs {
+  languages?: string[];
+  artists?: string[];
+}
+
+function personalizationParams(prefs?: PersonalizationPrefs): URLSearchParams {
+  const params = new URLSearchParams();
+  const languages = (prefs?.languages ?? []).map((v) => v.trim()).filter(Boolean);
+  const artists = (prefs?.artists ?? []).map((v) => v.trim()).filter(Boolean);
+  if (languages.length > 0) params.set('languages', languages.join(','));
+  if (artists.length > 0) params.set('artists', artists.join(','));
+  return params;
+}
+
+function withParams(path: string, params: URLSearchParams): string {
+  const query = params.toString();
+  if (!query) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}${query}`;
+}
+
 type RawItem = Record<string, unknown>;
 
 function asItems(value: unknown): RawItem[] {
@@ -298,8 +335,110 @@ function parseMovieHits(raw: unknown): MovieHits {
   return { albums, playlists };
 }
 
+export interface DiscordUser {
+  id: string | null;
+  username: string | null;
+  displayName: string | null;
+  avatarUrl: string | null;
+}
+
+export interface DiscordStatus {
+  linked: boolean;
+  /** false when the backend has no Discord app configured; null if unknown. */
+  configured: boolean | null;
+  user: DiscordUser | null;
+}
+
+export interface DiscordPresencePayload {
+  trackId: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  thumbnailUrl: string | null;
+  isPlaying: boolean;
+  positionMs: number;
+  durationMs: number;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+}
+
+function firstString(...values: unknown[]): string | null {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  }
+  return null;
+}
+
+function firstBoolean(...values: unknown[]): boolean | null {
+  for (const value of values) {
+    if (typeof value === 'boolean') return value;
+  }
+  return null;
+}
+
+/**
+ * Normalise GET /api/discord/status defensively: the user may be nested
+ * under user/discord/account or flattened, and the avatar may be a full
+ * URL or a Discord CDN hash paired with the user id.
+ */
+function parseDiscordStatus(raw: unknown): DiscordStatus {
+  const root = asRecord(raw);
+  const body = asRecord(root.data && typeof root.data === 'object' ? root.data : root);
+  const nested = [body.user, body.discord, body.account, body.profile]
+    .map(asRecord)
+    .find((candidate) => Object.keys(candidate).length > 0) ?? {};
+  const username = firstString(
+    nested.username, nested.userName, nested.name, body.username, body.userName,
+  );
+  const id = firstString(nested.id, nested.userId, nested.discordId, body.id, body.userId, body.discordId);
+  const avatar = firstString(
+    nested.avatarUrl, nested.avatar_url, nested.avatar, nested.image,
+    body.avatarUrl, body.avatar_url, body.avatar,
+  );
+  const avatarUrl = avatar
+    ? (/^https?:\/\//i.test(avatar)
+        ? avatar
+        : id
+          ? `https://cdn.discordapp.com/avatars/${id}/${avatar}.png?size=128`
+          : null)
+    : null;
+  const linked = firstBoolean(body.linked, body.connected, body.isLinked, nested.linked)
+    ?? Boolean(username || id);
+  const configured = firstBoolean(
+    body.configured, body.authConfigured, body.discordConfigured, body.enabled,
+  ) ?? (linked ? true : null);
+  return {
+    linked,
+    configured,
+    user: linked || username || avatarUrl
+      ? {
+          id,
+          username,
+          displayName: firstString(
+            nested.displayName, nested.globalName, nested.global_name,
+            body.displayName, body.globalName, body.global_name, username,
+          ),
+          avatarUrl,
+        }
+      : null,
+  };
+}
+
+/** Pull an authorize URL out of a /api/discord/start JSON body, if any. */
+function discordUrlFromBody(raw: unknown): string | null {
+  const body = asRecord(raw);
+  const nested = asRecord(body.data && typeof body.data === 'object' ? body.data : {});
+  return firstString(
+    body.url, body.authorizeUrl, body.authorizationUrl, body.redirectUrl, body.link,
+    nested.url, nested.authorizeUrl, nested.authorizationUrl, nested.redirectUrl,
+  );
+}
+
 export const tunelyApi = {
-  health: () => request<{ ok: boolean; authConfigured: boolean }>('/api/health'),
+  health: () => request<{ ok: boolean }>('/api/health'),
   search: (q: string, filter?: SearchFilter) =>
     request<{ results: ApiSearchResult[] }>(
       `/api/search?q=${encodeURIComponent(q)}${filter ? `&filter=${filter}` : ''}`),
@@ -316,9 +455,11 @@ export const tunelyApi = {
     } catch { /* older backend: fall through to raw charts parsing */ }
     return chartSongs(await request<unknown>(`/api/charts?country=${country}`));
   },
-  featuredAlbums: async (limit = 20): Promise<Album[]> => {
+  featuredAlbums: async (limit = 20, prefs?: PersonalizationPrefs): Promise<Album[]> => {
+    const params = personalizationParams(prefs);
+    params.set('limit', String(limit));
     const { albums } = await request<{ albums: ApiAlbum[] }>(
-      `/api/featured-albums?limit=${limit}`);
+      withParams('/api/featured-albums', params));
     return albums.filter((a) => a.id).map(apiAlbumToAlbum);
   },
 
@@ -333,15 +474,21 @@ export const tunelyApi = {
    * December (current month) movie hits. Prefers /api/movie-hits in any
    * shape; falls back to album/playlist search when it is missing/empty.
    */
-  movieHits: async (monthLabel: string): Promise<MovieHits> => {
+  movieHits: async (monthLabel: string, prefs?: PersonalizationPrefs): Promise<MovieHits> => {
     try {
-      const parsed = parseMovieHits(await request<unknown>('/api/movie-hits?limit=8'));
+      const params = personalizationParams(prefs);
+      params.set('limit', '8');
+      const parsed = parseMovieHits(
+        await request<unknown>(withParams('/api/movie-hits', params)));
       if (parsed.albums.length > 0 || parsed.playlists.length > 0) return parsed;
     } catch { /* endpoint not deployed yet: fall through to search */ }
+    // Search fallback honours the first preferred language when set.
+    const language = prefs?.languages?.find((v) => v.trim())?.trim();
+    const scope = language && language !== 'Hindi' ? `${language} movie` : 'Bollywood';
     const albumQueries = [
-      `${monthLabel} movie hits Bollywood`,
-      `Bollywood movie hits ${monthLabel}`,
-      'latest Bollywood movie songs',
+      `${monthLabel} movie hits ${scope}`,
+      `${scope} movie hits ${monthLabel}`,
+      `latest ${scope} movie songs`,
     ];
     for (const q of albumQueries) {
       try {
@@ -351,7 +498,7 @@ export const tunelyApi = {
         if (albums.length > 0) return { albums: albums.slice(0, 12), playlists: [] };
       } catch { /* try the next query */ }
     }
-    const { results } = await tunelyApi.search(`${monthLabel} movie hits Bollywood`, 'playlists');
+    const { results } = await tunelyApi.search(`${monthLabel} movie hits ${scope}`, 'playlists');
     const playlists = (results as ApiPlaylist[])
       .filter((r) => r.id && r.type === 'playlist').map(apiPlaylistToPlaylist);
     return { albums: [], playlists: playlists.slice(0, 12) };
@@ -364,10 +511,6 @@ export const tunelyApi = {
       thumbnailUrl: squareArtworkUrl(t.thumbnailUrl ?? raw.thumbnailUrl),
     }));
     return { album: { ...apiAlbumToAlbum(raw), trackCount: tracks.length || raw.trackCount || undefined }, tracks };
-  },
-  libraryAlbums: async (): Promise<Album[]> => {
-    const { albums } = await request<{ albums: ApiAlbum[] }>('/api/library/albums');
-    return albums.filter((a) => a.id).map(apiAlbumToAlbum);
   },
   playlist: async (id: string): Promise<{ playlist: Playlist; tracks: Track[] }> => {
     const pl = await request<ApiPlaylist>(`/api/playlists/${encodeURIComponent(id)}`);
@@ -384,30 +527,85 @@ export const tunelyApi = {
     const artist = await request<ApiArtist>(`/api/artists/${encodeURIComponent(id)}`);
     return (artist.topSongs ?? []).filter((t) => t.id).map(apiSongToTrack);
   },
-  authStatus: () =>
-    request<{ authConfigured: boolean; linked: boolean; pending?: boolean }>('/api/auth/status'),
-  startLinking: () => request<{ userCode: string; verificationUrl: string; interval: number }>(
-    '/api/auth/start', { method: 'POST' }),
-  pollLinking: () => request<{ linked: boolean; status: string }>('/api/auth/poll', { method: 'POST' }),
-  unlink: () => request('/api/auth/logout', { method: 'POST' }),
-  libraryPlaylists: async (): Promise<Playlist[]> => {
-    const { playlists } = await request<{ playlists: ApiPlaylist[] }>('/api/library/playlists');
-    return playlists.filter((p) => p.id).map(apiPlaylistToPlaylist);
+  // --- Discord linking & Rich Presence (server-side OAuth) ---
+
+  discordStatus: async (): Promise<DiscordStatus> =>
+    parseDiscordStatus(await request<unknown>('/api/discord/status')),
+
+  /**
+   * Resolve the URL the Link button should open. The backend may either
+   * return JSON ({ url }) or answer /api/discord/start with a redirect
+   * to Discord; handle both. When the redirect target cannot be read
+   * (opaque redirect), fall back to opening the start URL itself and
+   * letting the browser follow it.
+   */
+  discordStartUrl: async (): Promise<string> => {
+    const base = getBackendUrl();
+    if (!base) throw new Error('No backend URL set. Add one in Profile → Settings.');
+    const startUrl = `${base}/api/discord/start`;
+    let res: Response;
+    try {
+      res = await fetch(startUrl, {
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+        redirect: 'manual',
+      });
+    } catch {
+      // Some fetch stacks reject manual redirects outright; opening the
+      // start URL directly still works for the redirecting backend.
+      return startUrl;
+    }
+    const location = res.headers.get('location');
+    if (location) {
+      try {
+        return new URL(location, `${base}/`).toString();
+      } catch {
+        return location;
+      }
+    }
+    if (res.status === 0 || (res.status >= 300 && res.status < 400)) {
+      // Opaque/undisclosed redirect: let the browser follow it.
+      return startUrl;
+    }
+    const data: unknown = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const detail = asRecord(data).detail;
+      throw new ApiError(
+        typeof detail === 'string' && detail
+          ? detail
+          : `Discord linking unavailable (error ${res.status})`,
+        res.status,
+      );
+    }
+    const url = discordUrlFromBody(data);
+    if (url) {
+      try {
+        return new URL(url, `${base}/`).toString();
+      } catch {
+        return url;
+      }
+    }
+    // 2xx with no URL in the body: the start URL itself is the entry.
+    return startUrl;
   },
-  likedSongs: async (): Promise<Track[]> => {
-    const { tracks } = await request<{ tracks: ApiSong[] }>('/api/library/liked');
-    return tracks.filter((t) => t.id).map(apiSongToTrack);
+
+  discordUnlink: async (): Promise<void> => {
+    try {
+      await request('/api/discord/unlink', { method: 'POST' });
+    } catch (err) {
+      // Older/alternate backends name this logout; only fall back when
+      // the unlink route simply does not exist there.
+      if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
+        await request('/api/discord/logout', { method: 'POST' });
+        return;
+      }
+      throw err;
+    }
   },
-  createPlaylist: (title: string, description = '', privacy = 'PRIVATE', videoIds: string[] = []) =>
-    request<{ id: string }>('/api/library/playlists', {
-      method: 'POST', body: JSON.stringify({ title, description, privacy, videoIds }) }),
-  addToPlaylist: (playlistId: string, videoIds: string[]) =>
-    request(`/api/library/playlists/${playlistId}/items`, {
-      method: 'POST', body: JSON.stringify({ videoIds }) }),
-  likeSong: (videoId: string, rating: 'LIKE' | 'DISLIKE' | 'INDIFFERENT' = 'LIKE') =>
-    request(`/api/library/songs/${videoId}/like`, {
-      method: 'POST', body: JSON.stringify({ rating }) }),
-  likePlaylist: (playlistId: string, rating: 'LIKE' | 'DISLIKE' | 'INDIFFERENT' = 'LIKE') =>
-    request(`/api/library/playlists/${playlistId}/like`, {
-      method: 'POST', body: JSON.stringify({ rating }) }),
+
+  /** Fire-and-forget now-playing update; callers ignore failures. */
+  discordPresence: (payload: DiscordPresencePayload) =>
+    request('/api/discord/presence', {
+      method: 'POST', body: JSON.stringify(payload),
+    }),
 };
