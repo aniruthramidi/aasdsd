@@ -1,15 +1,17 @@
 import { Ionicons } from '@expo/vector-icons';
-import { StyleSheet, Text, View } from 'react-native';
-import { colors, spacing, typography } from '@/theme/tokens';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { colors, radii, spacing, typography } from '@/theme/tokens';
 import type { IconName } from '@/types/music';
 
 interface EmptyStateProps {
   icon: IconName;
   title: string;
   description: string;
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
-export function EmptyState({ icon, title, description }: EmptyStateProps) {
+export function EmptyState({ icon, title, description, actionLabel, onAction }: EmptyStateProps) {
   return (
     <View style={styles.container}>
       <View style={styles.iconCircle}>
@@ -17,6 +19,15 @@ export function EmptyState({ icon, title, description }: EmptyStateProps) {
       </View>
       <Text style={styles.title}>{title}</Text>
       <Text style={styles.description}>{description}</Text>
+      {actionLabel && onAction ? (
+        <Pressable
+          onPress={onAction}
+          style={({ pressed }) => [styles.action, pressed && styles.pressed]}
+          accessibilityRole="button"
+        >
+          <Text style={styles.actionText}>{actionLabel}</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -43,6 +54,19 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
     textAlign: 'center',
   },
+  action: {
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.sm + 2,
+    borderRadius: radii.pill,
+    backgroundColor: colors.accent,
+  },
+  actionText: {
+    ...typography.subtitle,
+    color: colors.accentText,
+    fontWeight: '700',
+  },
+  pressed: { opacity: 0.85 },
   description: {
     ...typography.body,
     color: colors.textSecondary,

@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MiniPlayer } from '@/components/MiniPlayer';
 import { colors, spacing } from '@/theme/tokens';
 
-const TAB_BAR_BASE_HEIGHT = 60;
+const TAB_BAR_BASE_HEIGHT = 62;
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
@@ -30,6 +30,10 @@ export default function TabsLayout() {
           tabBarLabelStyle: {
             fontSize: 11,
             fontWeight: '600',
+            marginTop: 2,
+          },
+          tabBarItemStyle: {
+            paddingTop: 4,
           },
         }}
       >
@@ -76,6 +80,7 @@ export default function TabsLayout() {
           name="profile"
           options={{
             title: 'Profile',
+            tabBarAccessibilityLabel: 'Profile and settings',
             tabBarIcon: ({ focused }) => (
               <Ionicons
                 name={focused ? 'person' : 'person-outline'}

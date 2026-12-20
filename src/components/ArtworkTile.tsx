@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { StyleSheet, View } from 'react-native';
+import { Image, StyleSheet, View } from 'react-native';
 import type { ArtworkPalette } from '@/types/music';
 
 interface ArtworkTileProps {
@@ -7,6 +7,7 @@ interface ArtworkTileProps {
   size: number;
   borderRadius?: number;
   showRing?: boolean;
+  thumbnailUrl?: string;
 }
 
 export function ArtworkTile({
@@ -14,7 +15,17 @@ export function ArtworkTile({
   size,
   borderRadius = 12,
   showRing = true,
+  thumbnailUrl,
 }: ArtworkTileProps) {
+  if (thumbnailUrl) {
+    return (
+      <Image
+        source={{ uri: thumbnailUrl }}
+        style={{ width: size, height: size, borderRadius }}
+        resizeMode="cover"
+      />
+    );
+  }
   const iconSize = Math.max(16, Math.round(size * 0.42));
   const glowSize = Math.round(size * 0.82);
 

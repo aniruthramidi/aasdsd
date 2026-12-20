@@ -6,6 +6,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PlaybackTimer } from '@/components/PlaybackTimer';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { useSettingsStore } from '@/stores/useSettingsStore';
 import { colors } from '@/theme/tokens';
 
 const tunelyTheme = {
@@ -27,9 +28,12 @@ function RootNavigator() {
   const segments = useSegments();
   const router = useRouter();
 
+  const hydrateSettings = useSettingsStore((state) => state.hydrate);
+
   useEffect(() => {
     void hydrate();
-  }, [hydrate]);
+    void hydrateSettings();
+  }, [hydrate, hydrateSettings]);
 
   useEffect(() => {
     if (status === 'hydrating') return;

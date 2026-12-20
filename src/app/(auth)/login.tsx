@@ -14,7 +14,7 @@ export default function LoginScreen() {
   const signInWithTokens = useAuthStore((state) => state.signInWithTokens);
   const authError = useAuthStore((state) => state.authError);
   const setAuthError = useAuthStore((state) => state.setAuthError);
-  const [isExchanging, setIsExchanging] = useState(false);
+  const [exchangeDone, setExchangeDone] = useState(false);
 
   const [request, response, promptAsync] = useAuthRequest(
     {
@@ -25,19 +25,20 @@ export default function LoginScreen() {
     },
     oauthConfig.discovery,
   );
+  const isExchanging =
+    response?.type === 'success' && oauthConfig.isConfigured && !exchangeDone;
 
   useEffect(() => {
     if (!response) return;
 
     if (response.type === 'error') {
-      setAuthError(response.error?.message ?? 'Authorization failed. Please try again.');
+      const message = response.error?.message ?? 'Authorization failed. Please try again.';
+      queueMicrotask(() => setAuthError(message));
       return;
     }
 
     if (response.type === 'success' && response.params.code && oauthConfig.isConfigured) {
       let active = true;
-      setIsExchanging(true);
-      setAuthError(null);
 
       exchangeAuthCodeForTokens(response.params.code, request?.codeVerifier, oauthConfig)
         .then((tokens) => {
@@ -54,7 +55,7 @@ export default function LoginScreen() {
           }
         })
         .finally(() => {
-          if (active) setIsExchanging(false);
+          if (active) setExchangeDone(true);
         });
 
       return () => {
@@ -93,9 +94,9 @@ export default function LoginScreen() {
         </Animated.View>
 
         <Animated.View entering={FadeInDown.delay(140).duration(500)} style={styles.featureList}>
-          <FeaturePill icon="shield-checkmark" label="PKCE OAuth & SecureStore ready" />
-          <FeaturePill icon="flash" label="FlashList v2 powered catalog & search" />
-          <FeaturePill icon="disc" label="Persistent mini-player & queue controls" />
+          <FeaturePill icon="shield-checkmark" label="YouTube Music search & library" />
+          <FeaturePill icon="flash" label="Link your YouTube account for playlists" />
+          <FeaturePill icon="disc" label="Mini-player, queue & liked songs" />
         </Animated.View>
 
         <Animated.View entering={FadeInDown.delay(240).duration(500)} style={styles.actions}>

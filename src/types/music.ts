@@ -35,6 +35,7 @@ export interface Playlist {
   updatedLabel: string;
   thumbnailUrl?: string;
   source?: 'demo' | 'youtube';
+  trackCount?: number;
 }
 
 export interface UserProfile {

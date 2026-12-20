@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArtworkTile } from '@/components/ArtworkTile';
 import { EmptyState } from '@/components/EmptyState';
 import { TrackRow } from '@/components/TrackRow';
+import { isApiConfigured, tunelyApi } from '@/services/api';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
@@ -126,6 +127,7 @@ export default function PlayerModal() {
             artwork={currentTrack.artwork}
             size={280}
             borderRadius={28}
+            thumbnailUrl={currentTrack.thumbnailUrl}
           />
         </Animated.View>
 
@@ -139,7 +141,12 @@ export default function PlayerModal() {
             </Text>
           </View>
           <Pressable
-            onPress={() => toggleLike(currentTrack.id)}
+            onPress={() => {
+              toggleLike(currentTrack.id);
+              if (currentTrack.source === 'youtube' && isApiConfigured()) {
+                tunelyApi.likeSong(currentTrack.id, isLiked ? 'INDIFFERENT' : 'LIKE').catch(() => {});
+              }
+            }}
             hitSlop={12}
             accessibilityRole="button"
             accessibilityLabel={isLiked ? 'Unlike track' : 'Like track'}
@@ -247,7 +254,7 @@ export default function PlayerModal() {
         <View style={styles.queueNotice}>
           <Ionicons name="information-circle-outline" size={16} color={colors.textMuted} />
           <Text style={styles.queueNoticeText}>
-            Simulated timeline in Phase 1 — plug in expo-audio in Phase 2 for live sound.
+            Preview timeline — YouTube playback isn’t wired yet, so no audio plays for now.
           </Text>
         </View>
 

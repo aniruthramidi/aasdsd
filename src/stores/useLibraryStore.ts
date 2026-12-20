@@ -4,7 +4,7 @@ import {
   INITIAL_LIKED_TRACK_IDS,
   INITIAL_RECENT_TRACK_IDS,
 } from '@/data/catalog';
-import type { ArtworkPalette, Playlist } from '@/types/music';
+import type { ArtworkPalette, Playlist, Track } from '@/types/music';
 
 const CUSTOM_ARTWORKS: ArtworkPalette[] = [
   { primary: '#1E2A78', secondary: '#2EE59D', glow: '#536DFE', icon: 'musical-notes' },
@@ -17,6 +17,11 @@ interface LibraryState {
   likedTrackIds: string[];
   playlists: Playlist[];
   recentTrackIds: string[];
+  /** YouTube playlists/tracks seen this session, for detail screens. */
+  remotePlaylists: Playlist[];
+  remoteTracksById: Record<string, Track>;
+  cacheRemotePlaylists: (playlists: Playlist[]) => void;
+  cacheRemoteTracks: (tracks: Track[]) => void;
 
   toggleLike: (trackId: string) => void;
   isLiked: (trackId: string) => boolean;
@@ -31,6 +36,25 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   likedTrackIds: INITIAL_LIKED_TRACK_IDS,
   playlists: DEMO_PLAYLISTS,
   recentTrackIds: INITIAL_RECENT_TRACK_IDS,
+  remotePlaylists: [],
+  remoteTracksById: {},
+
+  cacheRemotePlaylists: (incoming) => {
+    set((state) => {
+      const byId = new Map(state.remotePlaylists.map((pl) => [pl.id, pl]));
+      incoming.forEach((pl) => byId.set(pl.id, pl));
+      return { remotePlaylists: [...byId.values()] };
+    });
+  },
+
+  cacheRemoteTracks: (tracks) => {
+    if (tracks.length === 0) return;
+    set((state) => {
+      const next = { ...state.remoteTracksById };
+      tracks.forEach((t) => { next[t.id] = t; });
+      return { remoteTracksById: next };
+    });
+  },
 
   toggleLike: (trackId) => {
     set((state) => {

@@ -16,6 +16,7 @@ export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
   const positionMs = usePlayerStore((state) => state.positionMs);
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const skipNext = usePlayerStore((state) => state.skipNext);
+  const skipPrevious = usePlayerStore((state) => state.skipPrevious);
 
   if (!currentTrack) return null;
 
@@ -41,6 +42,7 @@ export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
           size={42}
           borderRadius={9}
           showRing={false}
+          thumbnailUrl={currentTrack.thumbnailUrl}
         />
 
         <View style={styles.meta}>
@@ -53,6 +55,16 @@ export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
         </View>
 
         <View style={styles.controls}>
+          <Pressable
+            onPress={skipPrevious}
+            hitSlop={10}
+            style={styles.nextButton}
+            accessibilityRole="button"
+            accessibilityLabel="Previous track"
+          >
+            <Ionicons name="play-skip-back" size={18} color={colors.textPrimary} />
+          </Pressable>
+
           <Pressable
             onPress={togglePlayPause}
             hitSlop={10}

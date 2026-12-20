@@ -1,17 +1,20 @@
 import { Ionicons } from '@expo/vector-icons';
 import { FlashList } from '@shopify/flash-list';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArtworkTile } from '@/components/ArtworkTile';
 import { EmptyState } from '@/components/EmptyState';
+import { SkeletonRows } from '@/components/Skeleton';
 import { TrackRow } from '@/components/TrackRow';
 import { TRACK_BY_ID } from '@/data/catalog';
+import { tunelyApi } from '@/services/api';
+import { useBackendUrl } from '@/stores/useSettingsStore';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
-import type { Track } from '@/types/music';
+import type { Playlist, Track } from '@/types/music';
 import { formatTotalDuration } from '@/utils/format';
 
 export default function PlaylistDetailScreen() {
@@ -21,19 +24,48 @@ export default function PlaylistDetailScreen() {
   const toggleShuffle = usePlayerStore((state) => state.toggleShuffle);
   const shuffle = usePlayerStore((state) => state.shuffle);
 
-  const playlist = useMemo(
-    () => playlists.find((item) => item.id === id),
-    [playlists, id],
+  const remotePlaylists = useLibraryStore((state) => state.remotePlaylists);
+  const cacheRemotePlaylists = useLibraryStore((state) => state.cacheRemotePlaylists);
+  const cacheRemoteTracks = useLibraryStore((state) => state.cacheRemoteTracks);
+  const backendUrl = useBackendUrl();
+  const [remote, setRemote] = useState<{ playlist: Playlist; tracks: Track[] } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const localPlaylist = useMemo(
+    () => playlists.find((item) => item.id === id)
+      ?? remotePlaylists.find((item) => item.id === id),
+    [playlists, remotePlaylists, id],
   );
+  const isRemote = Boolean(backendUrl && id && !playlists.some((pl) => pl.id === id));
+
+  const loadRemote = useCallback(async () => {
+    if (!isRemote || !id) return;
+    try {
+      const result = await tunelyApi.playlist(id);
+      setRemote(result);
+      setError(null);
+      cacheRemotePlaylists([result.playlist]);
+      cacheRemoteTracks(result.tracks);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load this playlist.');
+    }
+  }, [isRemote, id, cacheRemotePlaylists, cacheRemoteTracks]);
+
+  useEffect(() => { const t = setTimeout(() => void loadRemote(), 0); return () => clearTimeout(t); }, [loadRemote]);
+
+  const playlist = remote?.playlist ?? localPlaylist;
+  const loading = isRemote && !remote && !error;
 
   const tracks = useMemo(() => {
+    if (remote) return remote.tracks;
     if (!playlist) return [];
     return playlist.trackIds
       .map((trackId) => TRACK_BY_ID[trackId])
       .filter((track): track is Track => Boolean(track));
-  }, [playlist]);
+  }, [playlist, remote]);
 
-  if (!playlist) {
+  if (!playlist && !loading) {
     return (
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.topBar}>
@@ -46,6 +78,19 @@ export default function PlaylistDetailScreen() {
           title="Playlist not found"
           description="This playlist may have been removed."
         />
+      </SafeAreaView>
+    );
+  }
+
+  if (!playlist) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.topBar}>
+          <Pressable onPress={() => router.back()} style={styles.backBtn} hitSlop={10}>
+            <Ionicons name="chevron-back" size={22} color={colors.textPrimary} />
+          </Pressable>
+        </View>
+        <SkeletonRows count={8} />
       </SafeAreaView>
     );
   }
@@ -85,9 +130,14 @@ export default function PlaylistDetailScreen() {
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing}
+            onRefresh={async () => { setRefreshing(true); await loadRemote(); setRefreshing(false); }}
+            tintColor={colors.accent} colors={[colors.accent]} />
+        }
         ListHeaderComponent={
           <View style={styles.hero}>
-            <ArtworkTile artwork={playlist.artwork} size={184} borderRadius={22} />
+            <ArtworkTile artwork={playlist.artwork} size={184} borderRadius={22} thumbnailUrl={playlist.thumbnailUrl} />
 
             <View style={styles.heroCopy}>
               <Text style={styles.title}>{playlist.title}</Text>
@@ -137,11 +187,18 @@ export default function PlaylistDetailScreen() {
           />
         )}
         ListEmptyComponent={
-          <EmptyState
-            icon="musical-notes-outline"
-            title="Empty playlist"
-            description="Add tracks from Search or Home to start listening."
-          />
+          loading ? (
+            <SkeletonRows count={6} />
+          ) : error ? (
+            <EmptyState icon="cloud-offline-outline" title="Couldn't load playlist"
+              description={error} actionLabel="Retry" onAction={() => void loadRemote()} />
+          ) : (
+            <EmptyState
+              icon="musical-notes-outline"
+              title="Empty playlist"
+              description="Add tracks from Search or Home to start listening."
+            />
+          )
         }
       />
     </SafeAreaView>

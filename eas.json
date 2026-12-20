@@ -1,0 +1,33 @@
+{
+    "build": {
+        "development": {
+            "android": {
+                "buildType": "apk"
+            },
+            "developmentClient": true,
+            "distribution": "internal"
+        },
+        "preview": {
+            "android": {
+                "buildType": "apk"
+            },
+            "distribution": "internal",
+            "env": {
+                "EXPO_PUBLIC_API_URL": ""
+            }
+        },
+        "production": {
+            "android": {
+                "buildType": "app-bundle"
+            },
+            "autoIncrement": true
+        }
+    },
+    "cli": {
+        "appVersionSource": "remote",
+        "version": ">= 16.0.0"
+    },
+    "submit": {
+        "production": {}
+    }
+}

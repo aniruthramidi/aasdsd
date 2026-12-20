@@ -21,13 +21,13 @@ export function PlaylistCard({ playlist, width = 152, onPress }: PlaylistCardPro
       accessibilityRole="button"
       accessibilityLabel={`Open playlist ${playlist.title}`}
     >
-      <ArtworkTile artwork={playlist.artwork} size={width} borderRadius={radii.lg} />
+      <ArtworkTile artwork={playlist.artwork} size={width} borderRadius={radii.lg} thumbnailUrl={playlist.thumbnailUrl} />
       <View style={styles.copy}>
         <Text numberOfLines={1} style={styles.title}>
           {playlist.title}
         </Text>
         <Text numberOfLines={1} style={styles.meta}>
-          {playlist.trackIds.length} tracks · {playlist.subtitle}
+          {playlist.trackCount ?? playlist.trackIds.length} tracks · {playlist.subtitle}
         </Text>
       </View>
     </Pressable>

@@ -46,6 +46,7 @@ export function TrackRow({
   return (
     <Pressable
       onPress={handlePress}
+      android_ripple={{ color: colors.surfacePressed }}
       style={({ pressed }) => [
         styles.row,
         isCurrent && styles.rowActive,
@@ -87,7 +88,7 @@ export function TrackRow({
       <Text style={styles.duration}>{formatDuration(track.durationMs)}</Text>
 
       <Pressable
-        onPress={() => { toggleLike(track.id); if (track.source === 'youtube' && isApiConfigured) { tunelyApi.likeSong(track.id, isLiked ? 'INDIFFERENT' : 'LIKE').catch(() => {}); } }}
+        onPress={() => { toggleLike(track.id); if (track.source === 'youtube' && isApiConfigured()) { tunelyApi.likeSong(track.id, isLiked ? 'INDIFFERENT' : 'LIKE').catch(() => {}); } }}
         hitSlop={10}
         style={styles.iconButton}
         accessibilityRole="button"
