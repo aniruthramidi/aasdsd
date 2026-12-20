@@ -14,9 +14,20 @@ import {
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { useBackendUrl } from '@/stores/useSettingsStore';
-import { colors, spacing, typography } from '@/theme/tokens';
+import { spacing } from '@/theme/tokens';
 import type { Album, Playlist, Track } from '@/types/music';
 import { squareArtworkUrl } from '@/utils/artwork';
+
+/** Spotify-style Home palette. Green is reserved for active/play states. */
+const SPOTIFY = {
+  bg: '#121212',
+  card: '#2A2A2A',
+  cardPressed: '#3A3A3A',
+  surface: '#1F1F1F',
+  green: '#1DB954',
+  textSecondary: '#B3B3B3',
+  avatar: '#535353',
+} as const;
 
 const DISC_ARTWORK = {
   primary: '#1C1C3A', secondary: '#0A84FF', glow: '#BF5AF2', icon: 'disc' as const,
@@ -28,6 +39,12 @@ const TRENDING_ARTWORK = {
 type MovieHitItem =
   | { kind: 'album'; album: Album }
   | { kind: 'playlist'; playlist: Playlist };
+
+function greetingForHour(hour: number): string {
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
 
 export default function HomeScreen() {
   const recentTrackIds = useLibraryStore((state) => state.recentTrackIds);
@@ -41,18 +58,23 @@ export default function HomeScreen() {
     () => new Date().toLocaleString('en', { month: 'long' }),
     [],
   );
+  const greeting = useMemo(() => greetingForHour(new Date().getHours()), []);
+  const [filter, setFilter] = useState<'all' | 'music'>('music');
 
   const [movieHits, setMovieHits] = useState<MovieHits | null>(null);
   const [movieHitsError, setMovieHitsError] = useState<string | null>(null);
   const [trending, setTrending] = useState<Track[] | null>(null);
   const [trendingError, setTrendingError] = useState<string | null>(null);
+  const [featured, setFeatured] = useState<Album[] | null>(null);
+  const [featuredError, setFeaturedError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     if (!backendUrl) return;
-    const [hitsResult, trendingResult] = await Promise.allSettled([
+    const [hitsResult, trendingResult, featuredResult] = await Promise.allSettled([
       tunelyApi.movieHits(monthLabel),
       tunelyApi.charts('IN'),
+      tunelyApi.featuredAlbums(24),
     ]);
     if (hitsResult.status === 'fulfilled') {
       setMovieHits(hitsResult.value);
@@ -76,6 +98,16 @@ export default function HomeScreen() {
           : 'Could not load trending tracks.',
       );
     }
+    if (featuredResult.status === 'fulfilled') {
+      setFeatured(featuredResult.value);
+      setFeaturedError(null);
+    } else {
+      setFeaturedError(
+        featuredResult.reason instanceof Error
+          ? featuredResult.reason.message
+          : 'Could not load albums.',
+      );
+    }
   }, [backendUrl, cacheRemotePlaylists, cacheRemoteTracks, monthLabel]);
 
   useEffect(() => {
@@ -89,7 +121,8 @@ export default function HomeScreen() {
     setRefreshing(false);
   }, [load]);
 
-  // Real history only: never backfill with charts or anything else.
+  // Real history only: never backfill with charts or anything else, so
+  // initial users simply don't see "Jump back in".
   const recentTracks = useMemo(
     () => recentTrackIds
       .map((id) => remoteTracksById[id])
@@ -113,6 +146,27 @@ export default function HomeScreen() {
     return items.slice(0, 30);
   }, [movieHits]);
 
+  // Quick-pick grid: movie hits first, trending tracks as fallback.
+  const quickPicks = useMemo(() => {
+    if (movieHitItems.length > 0) {
+      return movieHitItems.slice(0, 8).map((item) => ({
+        key: item.kind === 'album' ? `album-${item.album.id}` : `playlist-${item.playlist.id}`,
+        title: item.kind === 'album' ? item.album.title : item.playlist.title,
+        thumbnailUrl: item.kind === 'album' ? item.album.thumbnailUrl : item.playlist.thumbnailUrl,
+        onPress: () => openMovieHit(item),
+      }));
+    }
+    return (trending ?? []).slice(0, 8).map((track) => ({
+      key: `track-${track.id}`,
+      title: track.title,
+      thumbnailUrl: track.thumbnailUrl,
+      onPress: () => { playTrack(track, trending ?? []); router.push('/player'); },
+    }));
+  }, [movieHitItems, trending, playTrack]);
+
+  const madeForYou = useMemo(() => (featured ?? []).slice(0, 12), [featured]);
+  const popularAlbums = useMemo(() => (featured ?? []).slice(12, 24), [featured]);
+
   const openMovieHit = (item: MovieHitItem) => {
     if (item.kind === 'album') {
       router.push({ pathname: '/album/[id]', params: { id: item.album.id } });
@@ -123,40 +177,78 @@ export default function HomeScreen() {
 
   const errorCard = (message: string) => (
     <View style={styles.errorCard}>
-      <Ionicons name="cloud-offline-outline" size={20} color={colors.warning} />
+      <Ionicons name="cloud-offline-outline" size={20} color="#FF9F0A" />
       <Text style={styles.errorText}>{message}</Text>
       <Pressable onPress={() => void load()} hitSlop={8} accessibilityRole="button" accessibilityLabel="Retry">
-        <Text style={styles.sectionAction}>Retry</Text>
+        <Text style={styles.retry}>Retry</Text>
       </Pressable>
     </View>
   );
 
+  /** Square Spotify card: cover, title, subtitle. */
   const squareCard = (
     title: string,
     subtitle: string,
     thumbnailUrl: string | undefined,
     onPress: () => void,
     accessibilityLabel: string,
+    size = 156,
   ) => (
     <Pressable
       onPress={onPress}
-      style={({ pressed }) => [styles.squareCard, pressed && styles.pressed]}
+      style={({ pressed }) => [{ width: size }, pressed && styles.pressed]}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
     >
       {thumbnailUrl ? (
         <Image
-          source={{ uri: squareArtworkUrl(thumbnailUrl, 336) }}
-          style={styles.squareImage}
+          source={{ uri: squareArtworkUrl(thumbnailUrl, size * 2) }}
+          style={[styles.squareImage, { width: size, height: size }]}
           resizeMode="cover"
         />
       ) : (
-        <ArtworkTile artwork={DISC_ARTWORK} size={168} borderRadius={12} showRing={false} />
+        <ArtworkTile artwork={DISC_ARTWORK} size={size} borderRadius={8} showRing={false} />
       )}
-      <Text numberOfLines={1} style={styles.cardTitle}>{title}</Text>
+      <Text numberOfLines={2} style={styles.cardTitle}>{title}</Text>
       <Text numberOfLines={1} style={styles.cardSubtitle}>{subtitle}</Text>
     </Pressable>
   );
+
+  const albumRail = (albums: Album[]) => (
+    <FlashList
+      data={albums}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      keyExtractor={(item) => `album-${item.id}`}
+      contentContainerStyle={styles.carouselContent}
+      ItemSeparatorComponent={() => <View style={{ width: spacing.md }} />}
+      renderItem={({ item }) =>
+        squareCard(
+          item.title,
+          `${item.artist}${item.year ? ` · ${item.year}` : ''}`,
+          item.thumbnailUrl,
+          () => router.push({ pathname: '/album/[id]', params: { id: item.id } }),
+          `Open album ${item.title} by ${item.artist}`,
+        )}
+    />
+  );
+
+  const filterChip = (value: 'all' | 'music', label: string) => {
+    const active = filter === value;
+    return (
+      <Pressable
+        onPress={() => setFilter(value)}
+        style={({ pressed }) => [
+          styles.chip, active && styles.chipActive, pressed && styles.pressed,
+        ]}
+        accessibilityRole="button"
+        accessibilityState={{ selected: active }}
+        accessibilityLabel={`${label} filter`}
+      >
+        <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
+      </Pressable>
+    );
+  };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -168,12 +260,12 @@ export default function HomeScreen() {
             refreshing={refreshing}
             onRefresh={onRefresh}
             tintColor="#fff"
-            colors={['#fff']}
+            colors={[SPOTIFY.green]}
           />
         }
       >
-        <View style={styles.headerRow}>
-          <Text style={styles.homeTitle}>Home</Text>
+        {/* Spotify top row: avatar + filter chips */}
+        <View style={styles.topRow}>
           <Pressable
             onPress={() => router.push('/(tabs)/profile')}
             style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}
@@ -182,9 +274,55 @@ export default function HomeScreen() {
           >
             <Text style={styles.avatarText}>AR</Text>
           </Pressable>
+          {filterChip('all', 'All')}
+          {filterChip('music', 'Music')}
         </View>
 
-        {/* Movie Hits (current month) */}
+        <Text style={styles.greeting}>{greeting}</Text>
+
+        {/* 2-column quick-pick grid */}
+        {quickPicks.length > 0 ? (
+          <View style={styles.quickGrid}>
+            {quickPicks.map((pick) => (
+              <Pressable
+                key={pick.key}
+                onPress={pick.onPress}
+                style={({ pressed }) => [
+                  styles.quickCard, pressed && styles.quickCardPressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${pick.title}`}
+              >
+                {pick.thumbnailUrl ? (
+                  <Image
+                    source={{ uri: squareArtworkUrl(pick.thumbnailUrl, 112) }}
+                    style={styles.quickThumb}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <ArtworkTile artwork={DISC_ARTWORK} size={56} borderRadius={4} showRing={false} />
+                )}
+                <Text numberOfLines={2} style={styles.quickTitle}>{pick.title}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : !movieHits && !trending && !movieHitsError && !trendingError ? (
+          <View style={styles.skeletonPad}><SkeletonRows count={3} /></View>
+        ) : null}
+
+        {/* Made For You */}
+        <Text style={styles.sectionTitle}>Made For You</Text>
+        {!featured && !featuredError ? (
+          <View style={styles.skeletonPad}><SkeletonRows count={2} /></View>
+        ) : featuredError && madeForYou.length === 0 ? (
+          errorCard(featuredError)
+        ) : madeForYou.length === 0 ? (
+          <Text style={styles.emptyNote}>Nothing here yet. Pull to refresh.</Text>
+        ) : (
+          albumRail(madeForYou)
+        )}
+
+        {/* December Movie Hits */}
         <Text style={styles.sectionTitle}>{monthLabel} Movie Hits</Text>
         {!movieHits && !movieHitsError ? (
           <View style={styles.skeletonPad}><SkeletonRows count={2} /></View>
@@ -224,18 +362,10 @@ export default function HomeScreen() {
           />
         )}
 
-        {/* Recently Played: only when there is real listening history. */}
+        {/* Jump back in: only with real listening history. */}
         {recentTracks.length > 0 ? (
           <>
-            <Pressable
-              style={styles.recentHeader}
-              onPress={() => router.push('/(tabs)/library')}
-              accessibilityRole="button"
-              accessibilityLabel="Recently played, open library"
-            >
-              <Text style={styles.sectionTitle}>Recently Played</Text>
-              <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
-            </Pressable>
+            <Text style={styles.sectionTitle}>Jump back in</Text>
             <FlashList
               data={recentTracks}
               horizontal
@@ -255,9 +385,9 @@ export default function HomeScreen() {
           </>
         ) : null}
 
-        {/* Top Trending: one playlist card; the track list lives in the
-            playlist detail screen, not on Home. */}
-        <Text style={[styles.sectionTitle, styles.trendingTitle]}>Top Trending</Text>
+        {/* Top Trending: one playlist card after scroll; tracks live in
+            the playlist detail screen, not on Home. */}
+        <Text style={styles.sectionTitle}>Top Trending</Text>
         {!trending && !trendingError ? (
           <View style={styles.skeletonPad}><SkeletonRows count={2} /></View>
         ) : trendingError && !trending ? (
@@ -275,15 +405,15 @@ export default function HomeScreen() {
           >
             {trending?.[0]?.thumbnailUrl ? (
               <Image
-                source={{ uri: squareArtworkUrl(trending[0].thumbnailUrl, 336) }}
+                source={{ uri: squareArtworkUrl(trending[0].thumbnailUrl, 224) }}
                 style={styles.trendingImage}
                 resizeMode="cover"
               />
             ) : (
               <ArtworkTile
                 artwork={TRENDING_ARTWORK}
-                size={120}
-                borderRadius={12}
+                size={112}
+                borderRadius={8}
                 showRing={false}
               />
             )}
@@ -292,14 +422,14 @@ export default function HomeScreen() {
               <Text numberOfLines={2} style={styles.trendingName}>Top Trending</Text>
               <Text numberOfLines={2} style={styles.trendingSubtitle}>
                 Trending in India
-                {trending && trending.length > 0 ? ` · ${trending.length} tracks` : ''}
+                {trending && trending.length > 0 ? ` · ${trending.length} songs` : ''}
               </Text>
             </View>
             {trending && trending.length > 0 ? (
               <Pressable
                 onPress={() => { playTrack(trending[0], trending); router.push('/player'); }}
                 hitSlop={10}
-                style={({ pressed }) => [styles.trendingPlay, pressed && styles.pressed]}
+                style={({ pressed }) => [styles.playButton, pressed && styles.pressed]}
                 accessibilityRole="button"
                 accessibilityLabel="Play Top Trending"
               >
@@ -308,70 +438,98 @@ export default function HomeScreen() {
             ) : null}
           </Pressable>
         )}
+
+        {/* Popular albums */}
+        {popularAlbums.length > 0 ? (
+          <>
+            <Text style={styles.sectionTitle}>Popular albums</Text>
+            {albumRail(popularAlbums)}
+          </>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: '#000' },
+  safeArea: { flex: 1, backgroundColor: SPOTIFY.bg },
   listContent: { paddingBottom: 190 },
-  headerRow: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: spacing.xl, paddingTop: spacing.sm, paddingBottom: spacing.xl,
+  topRow: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+    paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.lg,
   },
-  homeTitle: { fontSize: 40, lineHeight: 46, fontWeight: '800', letterSpacing: -1, color: '#fff' },
   avatar: {
-    width: 46, height: 46, borderRadius: 23,
-    backgroundColor: '#3A3A4A', borderWidth: 2, borderColor: 'rgba(255,255,255,0.25)',
-    alignItems: 'center', justifyContent: 'center',
+    width: 34, height: 34, borderRadius: 17, backgroundColor: SPOTIFY.avatar,
+    alignItems: 'center', justifyContent: 'center', marginRight: spacing.xs,
   },
-  avatarText: { color: '#fff', fontSize: 17, fontWeight: '700' },
+  avatarText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  chip: {
+    paddingHorizontal: 14, paddingVertical: 7, borderRadius: 999,
+    backgroundColor: SPOTIFY.card,
+  },
+  chipActive: { backgroundColor: '#fff' },
+  chipText: { color: '#fff', fontSize: 13, fontWeight: '600' },
+  chipTextActive: { color: '#000' },
+  greeting: {
+    fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.5,
+    color: '#fff', paddingHorizontal: spacing.lg, marginBottom: spacing.lg,
+  },
+  quickGrid: {
+    flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+  },
+  quickCard: {
+    flexBasis: '48.5%', flexGrow: 1, flexDirection: 'row', alignItems: 'center',
+    gap: spacing.sm, backgroundColor: SPOTIFY.card, borderRadius: 6,
+    overflow: 'hidden', minHeight: 56,
+  },
+  quickCardPressed: { backgroundColor: SPOTIFY.cardPressed },
+  quickThumb: { width: 56, height: 56, aspectRatio: 1, backgroundColor: SPOTIFY.surface },
+  quickTitle: {
+    flex: 1, color: '#fff', fontSize: 13, lineHeight: 17, fontWeight: '700',
+    paddingRight: spacing.sm,
+  },
   sectionTitle: {
-    fontSize: 22, lineHeight: 28, fontWeight: '700', letterSpacing: -0.4,
-    color: '#fff', paddingHorizontal: spacing.xl, marginBottom: spacing.md,
+    fontSize: 22, lineHeight: 28, fontWeight: '800', letterSpacing: -0.4,
+    color: '#fff', paddingHorizontal: spacing.lg,
+    marginTop: spacing.xxl, marginBottom: spacing.md,
   },
-  carouselContent: { paddingHorizontal: spacing.xl },
-  squareCard: { width: 168, gap: 3 },
-  squareImage: {
-    width: 168, height: 168, aspectRatio: 1, borderRadius: 12, backgroundColor: '#1C1C1E',
+  carouselContent: { paddingHorizontal: spacing.lg },
+  squareImage: { aspectRatio: 1, borderRadius: 8, backgroundColor: SPOTIFY.surface },
+  cardTitle: {
+    color: '#fff', fontSize: 14, lineHeight: 18, fontWeight: '600', marginTop: spacing.sm,
   },
-  cardTitle: { ...typography.subtitle, color: '#fff', marginTop: spacing.sm },
-  cardSubtitle: { ...typography.body, color: colors.textSecondary },
-  recentHeader: {
-    flexDirection: 'row', alignItems: 'center', gap: 2,
-    marginTop: spacing.xxl,
-  },
+  cardSubtitle: { color: SPOTIFY.textSecondary, fontSize: 13, lineHeight: 17 },
   emptyNote: {
-    ...typography.body, color: colors.textSecondary, paddingHorizontal: spacing.xl,
+    color: SPOTIFY.textSecondary, fontSize: 14, paddingHorizontal: spacing.lg,
   },
-  trendingTitle: { marginTop: spacing.xxl },
   trendingCard: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.lg,
-    marginHorizontal: spacing.xl, padding: spacing.md,
-    borderRadius: 16, backgroundColor: colors.surface,
+    marginHorizontal: spacing.lg, padding: spacing.md,
+    borderRadius: 8, backgroundColor: SPOTIFY.surface,
   },
   trendingImage: {
-    width: 120, height: 120, aspectRatio: 1, borderRadius: 12, backgroundColor: '#1C1C1E',
+    width: 112, height: 112, aspectRatio: 1, borderRadius: 8,
+    backgroundColor: SPOTIFY.card,
   },
   trendingCopy: { flex: 1, gap: 2 },
   trendingLabel: {
-    ...typography.micro, color: colors.textMuted,
+    color: SPOTIFY.textSecondary, fontSize: 11, fontWeight: '700',
     textTransform: 'uppercase', letterSpacing: 1,
   },
-  trendingName: { fontSize: 22, lineHeight: 27, fontWeight: '700', color: '#fff' },
-  trendingSubtitle: { ...typography.body, color: colors.textSecondary },
-  trendingPlay: {
-    width: 48, height: 48, borderRadius: 24, backgroundColor: '#fff',
+  trendingName: { fontSize: 20, lineHeight: 25, fontWeight: '800', color: '#fff' },
+  trendingSubtitle: { color: SPOTIFY.textSecondary, fontSize: 14, lineHeight: 19 },
+  playButton: {
+    width: 48, height: 48, borderRadius: 24, backgroundColor: SPOTIFY.green,
     alignItems: 'center', justifyContent: 'center',
   },
-  sectionAction: { ...typography.caption, color: colors.accent, fontWeight: '600' },
+  retry: { color: SPOTIFY.green, fontSize: 14, fontWeight: '700' },
   errorCard: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.md,
-    marginHorizontal: spacing.xl, padding: spacing.lg,
-    backgroundColor: colors.surface, borderRadius: 16,
+    marginHorizontal: spacing.lg, padding: spacing.lg,
+    backgroundColor: SPOTIFY.surface, borderRadius: 8,
   },
-  errorText: { ...typography.body, color: colors.textSecondary, flex: 1 },
-  skeletonPad: { paddingHorizontal: spacing.xl },
+  errorText: { color: SPOTIFY.textSecondary, fontSize: 14, flex: 1 },
+  skeletonPad: { paddingHorizontal: spacing.lg },
   pressed: { opacity: 0.8 },
 });

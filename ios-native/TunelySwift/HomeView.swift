@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// Home: Movie Hits, the Top Trending playlist card, and featured albums.
-/// Each section loads independently so one failing endpoint only affects
-/// its own section.
+/// Spotify-style Home: avatar + All/Music chips, time greeting, 2-column
+/// quick-pick grid, Made For You, December Movie Hits, Jump back in
+/// (real history only), Top Trending playlist card, Popular albums.
+/// Square YT Music covers; green only for active/play states.
 struct HomeView: View {
     @EnvironmentObject private var player: PlayerStore
 
+    @State private var filter: Filter = .music
     @State private var movieHits: [Track]?
     @State private var movieHitsError: String?
     @State private var trending: [Track]?
@@ -14,20 +16,48 @@ struct HomeView: View {
     @State private var albumsError: String?
     @State private var hasLoaded = false
 
+    private enum Filter { case all, music }
+
+    private var monthLabel: String {
+        Date().formatted(.dateTime.month(.wide))
+    }
+
+    private var greeting: String {
+        switch Calendar.current.component(.hour, from: Date()) {
+        case ..<12: return "Good morning"
+        case ..<18: return "Good afternoon"
+        default: return "Good evening"
+        }
+    }
+
+    private var quickPicks: [Track] {
+        if let movieHits, !movieHits.isEmpty { return Array(movieHits.prefix(8)) }
+        return Array((trending ?? []).prefix(8))
+    }
+
+    private var madeForYou: [Track] { Array((albums ?? []).prefix(12)) }
+    private var popularAlbums: [Track] { Array((albums ?? []).dropFirst(12).prefix(12)) }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 32) {
+                VStack(alignment: .leading, spacing: 28) {
+                    topRow
+                    Text(greeting)
+                        .font(.title2.weight(.heavy))
+                    quickPickGrid
+                    madeForYouSection
                     movieHitsSection
+                    jumpBackInSection
                     trendingSection
-                    albumsSection
+                    popularAlbumsSection
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .padding(.bottom, 40)
             }
             .background(Theme.background)
-            .navigationTitle("Home")
+            .navigationBarHidden(true)
             .refreshable { await load() }
             .task {
                 guard !hasLoaded else { return }
@@ -37,28 +67,156 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Movie Hits
+    // MARK: - Top row: avatar + filter chips
+
+    private var topRow: some View {
+        HStack(spacing: 8) {
+            Text("AR")
+                .font(.caption.weight(.bold))
+                .frame(width: 34, height: 34)
+                .background(Color(red: 0.33, green: 0.33, blue: 0.33), in: Circle())
+                .accessibilityLabel("Profile, Aniruth Reddy")
+            chip(.all, "All")
+            chip(.music, "Music")
+            Spacer()
+        }
+    }
+
+    private func chip(_ value: Filter, _ label: String) -> some View {
+        let active = filter == value
+        return Button {
+            filter = value
+        } label: {
+            Text(label)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(active ? .black : .white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(active ? .white : Theme.card, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(label) filter")
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    // MARK: - Quick-pick grid
+
+    @ViewBuilder
+    private var quickPickGrid: some View {
+        if !quickPicks.isEmpty {
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                spacing: 8
+            ) {
+                ForEach(quickPicks) { item in
+                    itemLink(item) {
+                        HStack(spacing: 8) {
+                            ArtworkView(url: item.thumbnailURL, cornerRadius: 4)
+                                .frame(width: 56, height: 56)
+                            Text(item.title)
+                                .font(.footnote.weight(.bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.trailing, 8)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                }
+            }
+        } else if movieHits == nil, trending == nil, movieHitsError == nil, trendingError == nil {
+            LoadingRows(count: 3)
+        }
+    }
+
+    /// Songs play; albums/playlists open their track list.
+    @ViewBuilder
+    private func itemLink<Label: View>(
+        _ item: Track,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        if item.isPlayable {
+            Button {
+                player.play(item, queue: (movieHits ?? trending ?? []).filter(\.isPlayable))
+            } label: { label() }
+            .buttonStyle(.plain)
+        } else {
+            NavigationLink {
+                AlbumDetailView(album: item)
+            } label: { label() }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func squareCard(_ item: Track, size: CGFloat = 156) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ArtworkView(url: item.thumbnailURL, cornerRadius: 8)
+                .frame(width: size, height: size)
+            Text(item.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            Text(albumSubtitle(item))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(width: size, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private func rail(_ items: [Track]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: 12) {
+                ForEach(items) { item in
+                    itemLink(item) { squareCard(item) }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollClipDisabled()
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.title3.weight(.heavy))
+            .foregroundStyle(.white)
+    }
+
+    // MARK: - Sections
+
+    @ViewBuilder
+    private var madeForYouSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            sectionTitle("Made For You")
+            if let albums {
+                if madeForYou.isEmpty {
+                    Text("Nothing here yet. Pull to refresh.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    rail(madeForYou)
+                }
+            } else if let albumsError {
+                ErrorCard(message: albumsError) { Task { await loadAlbums() } }
+            } else {
+                LoadingRows(count: 2)
+            }
+        }
+    }
 
     @ViewBuilder
     private var movieHitsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SectionHeader(title: "Movie Hits", subtitle: "Songs from the movies everyone is playing")
-
+            sectionTitle("\(monthLabel) Movie Hits")
             if let movieHits {
                 if movieHits.isEmpty {
                     Text("No movie hits right now. Pull to refresh.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.secondary)
                 } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: 16) {
-                            ForEach(movieHits) { item in
-                                movieHitCard(item)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                    .scrollClipDisabled()
+                    rail(movieHits)
                 }
             } else if let movieHitsError {
                 ErrorCard(message: movieHitsError) { Task { await loadMovieHits() } }
@@ -68,56 +226,38 @@ struct HomeView: View {
         }
     }
 
+    /// Only with real listening history — initial users don't see this.
     @ViewBuilder
-    private func movieHitCard(_ item: Track) -> some View {
-        // Movie hits may come back as songs or as movie albums; songs
-        // play, albums open their track list.
-        if item.isPlayable {
-            Button {
-                player.play(item, queue: (movieHits ?? []).filter(\.isPlayable))
-            } label: {
-                cardLabel(item)
+    private var jumpBackInSection: some View {
+        if !player.recentlyPlayed.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                sectionTitle("Jump back in")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(player.recentlyPlayed) { track in
+                            Button {
+                                player.play(track, queue: player.recentlyPlayed)
+                            } label: {
+                                squareCard(track)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .scrollClipDisabled()
             }
-            .buttonStyle(.plain)
-        } else {
-            NavigationLink {
-                AlbumDetailView(album: item)
-            } label: {
-                cardLabel(item)
-            }
-            .buttonStyle(.plain)
         }
     }
-
-    private func cardLabel(_ item: Track) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ArtworkView(url: item.thumbnailURL, cornerRadius: 14)
-                .frame(width: 160, height: 160)
-            Text(item.title)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-            Text(item.artistDisplay)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .frame(width: 160, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-
-    // MARK: - Top Trending playlist card
 
     @ViewBuilder
     private var trendingSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SectionHeader(title: "Top Trending")
-
+            sectionTitle("Top Trending")
             if let trending {
                 if trending.isEmpty {
                     Text("Trending is empty right now. Pull to refresh.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.secondary)
                 } else {
                     NavigationLink {
                         TrackListView(
@@ -133,109 +273,52 @@ struct HomeView: View {
             } else if let trendingError {
                 ErrorCard(message: trendingError) { Task { await loadTrending() } }
             } else {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Theme.surface)
-                    .frame(height: 190)
-                    .redacted(reason: .placeholder)
+                LoadingRows(count: 2)
             }
         }
     }
 
     private func trendingCard(tracks: [Track]) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            // 2×2 collage of the top tracks' artwork.
-            LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 0), GridItem(.flexible(), spacing: 0)],
-                spacing: 0
-            ) {
-                ForEach(Array(tracks.prefix(4).enumerated()), id: \.offset) { _, track in
-                    ArtworkView(url: track.thumbnailURL, cornerRadius: 0)
-                }
+        HStack(spacing: 16) {
+            ArtworkView(url: tracks.first?.thumbnailURL, cornerRadius: 8)
+                .frame(width: 112, height: 112)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("PLAYLIST")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .tracking(1.2)
+                Text("Top Trending")
+                    .font(.title3.weight(.heavy))
+                    .foregroundStyle(.white)
+                Text("Trending in India · \(tracks.count) songs")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
-            LinearGradient(
-                colors: [.clear, .black.opacity(0.85)],
-                startPoint: .center,
-                endPoint: .bottom
-            )
-            HStack(alignment: .bottom, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("PLAYLIST")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .tracking(1.2)
-                    Text("Top Trending")
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(.white)
-                    Text("\(tracks.count) songs · Trending in India")
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.8))
+            Spacer(minLength: 0)
+            Button {
+                if let first = tracks.first {
+                    player.play(first, queue: tracks)
                 }
-                Spacer()
-                Button {
-                    if let first = tracks.first {
-                        player.play(first, queue: tracks)
-                    }
-                } label: {
-                    Image(systemName: "play.fill")
-                        .font(.title3)
-                        .foregroundStyle(.black)
-                        .frame(width: 52, height: 52)
-                        .background(.white, in: Circle())
-                }
-                .accessibilityLabel("Play Top Trending")
+            } label: {
+                Image(systemName: "play.fill")
+                    .font(.title3)
+                    .foregroundStyle(.black)
+                    .frame(width: 48, height: 48)
+                    .background(Theme.spotifyGreen, in: Circle())
             }
-            .padding(18)
+            .accessibilityLabel("Play Top Trending")
         }
-        .frame(height: 220)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(12)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(Rectangle())
     }
 
-    // MARK: - Featured albums
-
     @ViewBuilder
-    private var albumsSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SectionHeader(title: "Featured Albums")
-
-            if let albums {
-                if albums.isEmpty {
-                    Text("No featured albums right now. Pull to refresh.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: 16) {
-                            ForEach(albums) { album in
-                                NavigationLink {
-                                    AlbumDetailView(album: album)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        ArtworkView(url: album.thumbnailURL, cornerRadius: 14)
-                                            .frame(width: 140, height: 140)
-                                        Text(album.title)
-                                            .font(.subheadline.weight(.semibold))
-                                            .lineLimit(2)
-                                            .multilineTextAlignment(.leading)
-                                        Text(albumSubtitle(album))
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                    .frame(width: 140, alignment: .leading)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                    .scrollClipDisabled()
-                }
-            } else if let albumsError {
-                ErrorCard(message: albumsError) { Task { await loadAlbums() } }
-            } else {
-                LoadingRows(count: 2)
+    private var popularAlbumsSection: some View {
+        if !popularAlbums.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                sectionTitle("Popular albums")
+                rail(popularAlbums)
             }
         }
     }

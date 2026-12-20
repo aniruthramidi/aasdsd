@@ -3,7 +3,9 @@ import SwiftUI
 /// Colours matching the Expo app's theme (`src/theme/tokens.ts`):
 /// black background, dark surfaces, system-blue accent.
 enum Theme {
-    static let background = Color.black
+    static let background = Color(red: 0.07, green: 0.07, blue: 0.07)       // #121212 (Spotify home)
+    static let spotifyGreen = Color(red: 0.11, green: 0.73, blue: 0.33)     // #1DB954, active/play only
+    static let card = Color(red: 0.16, green: 0.16, blue: 0.16)             // #2A2A2A
     static let surface = Color(red: 0.11, green: 0.11, blue: 0.12)        // #1C1C1E
     static let surfaceElevated = Color(red: 0.17, green: 0.17, blue: 0.18) // #2C2C2E
     static let accent = Color(red: 0.04, green: 0.52, blue: 1.0)           // #0A84FF
