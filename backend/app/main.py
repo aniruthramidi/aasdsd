@@ -228,6 +228,49 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
     def charts(country: str = "ZZ"):
         return guard(lambda: public_client().get_charts(country))
 
+    @app.get("/api/trending")
+    def trending(country: str = "IN", limit: int = Query(default=20, ge=1, le=100)):
+        """Real trending tracks: resolve the charts playlist into songs."""
+        def load():
+            client = public_client()
+            charts_raw = client.get_charts(country)
+            videos = charts_raw.get("videos") or []
+            playlist_id = next((v.get("playlistId") for v in videos
+                                if isinstance(v, dict) and v.get("playlistId")), None)
+            if not playlist_id:
+                return {"country": country, "tracks": []}
+            raw = client.get_playlist(playlist_id, limit=limit)
+            return {"country": country,
+                    "tracks": [normalize_song(t) for t in raw.get("tracks", [])[:limit]]}
+        return guard(load)
+
+    @app.get("/api/featured-albums")
+    def featured_albums(limit: int = Query(default=20, ge=1, le=50)):
+        """Real albums for Home/Search/Library.
+
+        ytmusicapi has no get_new_releases in this version, so aggregate
+        album search across popular catalogues, dedupe, newest first.
+        """
+        queries = ["bollywood hits", "arijit singh", "punjabi hits",
+                   "tamil hits", "telugu hits", "english pop hits"]
+        def load():
+            client = public_client()
+            seen, albums = set(), []
+            for q in queries:
+                for item in client.search(q, filter="albums", limit=10) or []:
+                    album = normalize_album(item)
+                    if album["id"] and album["id"] not in seen:
+                        seen.add(album["id"])
+                        albums.append(album)
+            def year_key(a):
+                try:
+                    return int(a.get("year") or 0)
+                except (TypeError, ValueError):
+                    return 0
+            albums.sort(key=year_key, reverse=True)
+            return {"albums": albums[:limit]}
+        return guard(load)
+
     # ------------------------------- auth -------------------------------- #
     @app.get("/api/auth/status")
     def auth_status(response: Response,

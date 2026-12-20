@@ -5,23 +5,21 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArtworkTile } from '@/components/ArtworkTile';
-import { PlaylistCard } from '@/components/PlaylistCard';
+import { AlbumCard } from '@/components/AlbumCard';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { SkeletonRows } from '@/components/Skeleton';
 import { TrackRow } from '@/components/TrackRow';
-import { DEMO_TRACKS, TRACK_BY_ID } from '@/data/catalog';
 import { tunelyApi } from '@/services/api';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { useBackendUrl } from '@/stores/useSettingsStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
-import type { Playlist, Track } from '@/types/music';
+import type { Album, Track } from '@/types/music';
 import { formatGreeting } from '@/utils/format';
 
 export default function HomeScreen() {
   const user = useAuthStore((state) => state.user);
-  const playlists = useLibraryStore((state) => state.playlists);
   const recentTrackIds = useLibraryStore((state) => state.recentTrackIds);
   const remoteTracksById = useLibraryStore((state) => state.remoteTracksById);
   const cacheRemoteTracks = useLibraryStore((state) => state.cacheRemoteTracks);
@@ -30,17 +28,36 @@ export default function HomeScreen() {
 
   const [charts, setCharts] = useState<Track[] | null>(null);
   const [chartsError, setChartsError] = useState<string | null>(null);
+  const [albums, setAlbums] = useState<Album[] | null>(null);
+  const [albumsError, setAlbumsError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadCharts = useCallback(async () => {
     if (!backendUrl) return;
-    try {
-      const tracks = await tunelyApi.charts('IN');
-      setCharts(tracks.slice(0, 10));
-      cacheRemoteTracks(tracks);
+    const [chartsResult, albumsResult] = await Promise.allSettled([
+      tunelyApi.charts('IN'),
+      tunelyApi.featuredAlbums(20),
+    ]);
+    if (chartsResult.status === 'fulfilled') {
+      setCharts(chartsResult.value.slice(0, 10));
+      cacheRemoteTracks(chartsResult.value);
       setChartsError(null);
-    } catch (err) {
-      setChartsError(err instanceof Error ? err.message : 'Could not load charts.');
+    } else {
+      setChartsError(
+        chartsResult.reason instanceof Error
+          ? chartsResult.reason.message
+          : 'Could not load charts.',
+      );
+    }
+    if (albumsResult.status === 'fulfilled') {
+      setAlbums(albumsResult.value);
+      setAlbumsError(null);
+    } else {
+      setAlbumsError(
+        albumsResult.reason instanceof Error
+          ? albumsResult.reason.message
+          : 'Could not load albums.',
+      );
     }
   }, [backendUrl, cacheRemoteTracks]);
 
@@ -53,22 +70,24 @@ export default function HomeScreen() {
   }, [loadCharts]);
 
   const greeting = useMemo(() => formatGreeting(), []);
-  const recentTracks = useMemo(() => {
-    const resolved = recentTrackIds
-      .map((id) => TRACK_BY_ID[id] ?? remoteTracksById[id])
-      .filter((item): item is Track => Boolean(item));
-    return resolved.length > 0 ? resolved : DEMO_TRACKS.slice(0, 6);
-  }, [recentTrackIds, remoteTracksById]);
-  const quickPicks = useMemo(() => playlists.slice(0, 4), [playlists]);
+  const recentTracks = useMemo(
+    () =>
+      recentTrackIds
+        .map((id) => remoteTracksById[id])
+        .filter((item): item is Track => Boolean(item && item.source === 'youtube')),
+    [recentTrackIds, remoteTracksById],
+  );
+  const shownTracks = recentTracks.length > 0 ? recentTracks : (charts ?? []);
+  const quickPicks = useMemo(() => (albums ?? []).slice(0, 4), [albums]);
 
-  const openPlaylist = (playlist: Playlist) => {
-    router.push({ pathname: '/playlist/[id]', params: { id: playlist.id } });
+  const openAlbum = (album: Album) => {
+    router.push({ pathname: '/album/[id]', params: { id: album.id } });
   };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <FlashList
-        data={recentTracks}
+        data={shownTracks}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
@@ -108,16 +127,18 @@ export default function HomeScreen() {
             </Pressable>
 
             <View style={styles.quickGrid}>
-              {quickPicks.map((playlist) => (
+              {quickPicks.map((album) => (
                 <Pressable
-                  key={playlist.id}
-                  onPress={() => openPlaylist(playlist)}
+                  key={album.id}
+                  onPress={() => openAlbum(album)}
                   style={({ pressed }) => [styles.quickCard, pressed && styles.pressed]}
                   android_ripple={{ color: colors.surfacePressed }}
                 >
-                  <ArtworkTile artwork={playlist.artwork} size={52} borderRadius={0}
-                    showRing={false} thumbnailUrl={playlist.thumbnailUrl} />
-                  <Text numberOfLines={2} style={styles.quickTitle}>{playlist.title}</Text>
+                  <ArtworkTile
+                    artwork={{ primary: '#163A3E', secondary: '#2EE59D', glow: '#536DFE', icon: 'disc' }}
+                    size={52} borderRadius={0}
+                    showRing={false} thumbnailUrl={album.thumbnailUrl} />
+                  <Text numberOfLines={2} style={styles.quickTitle}>{album.title}</Text>
                 </Pressable>
               ))}
             </View>
@@ -150,30 +171,44 @@ export default function HomeScreen() {
             ) : null}
 
             <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Made for You</Text>
-              <Pressable onPress={() => router.push('/(tabs)/library')} hitSlop={8}>
-                <Text style={styles.sectionAction}>See library</Text>
+              <Text style={styles.sectionTitle}>Featured Albums</Text>
+              <Pressable onPress={() => router.push('/(tabs)/search')} hitSlop={8}>
+                <Text style={styles.sectionAction}>Search albums</Text>
               </Pressable>
             </View>
 
             <View style={styles.carouselWrapper}>
-              <FlashList
-                data={playlists}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyExtractor={(item) => item.id}
-                contentContainerStyle={styles.carouselContent}
-                ItemSeparatorComponent={() => <View style={styles.carouselSpacer} />}
-                renderItem={({ item }) => (
-                  <PlaylistCard playlist={item} onPress={() => openPlaylist(item)} />
-                )}
-              />
+              {!albums && !albumsError ? (
+                <SkeletonRows count={2} />
+              ) : albumsError && !albums ? (
+                <View style={styles.errorCard}>
+                  <Ionicons name="cloud-offline-outline" size={20} color={colors.warning} />
+                  <Text style={styles.errorText}>{albumsError}</Text>
+                  <Pressable onPress={() => void loadCharts()} hitSlop={8}>
+                    <Text style={styles.sectionAction}>Retry</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <FlashList
+                  data={albums ?? []}
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  keyExtractor={(item) => item.id}
+                  contentContainerStyle={styles.carouselContent}
+                  ItemSeparatorComponent={() => <View style={styles.carouselSpacer} />}
+                  renderItem={({ item }) => (
+                    <AlbumCard album={item} onPress={() => openAlbum(item)} />
+                  )}
+                />
+              )}
             </View>
 
             <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Recently Played</Text>
+              <Text style={styles.sectionTitle}>
+                {recentTracks.length > 0 ? 'Recently Played' : 'Trending Tracks'}
+              </Text>
               <Pressable
-                onPress={() => { const first = recentTracks[0]; if (first) playTrack(first, recentTracks); }}
+                onPress={() => { const first = shownTracks[0]; if (first) playTrack(first, shownTracks); }}
                 hitSlop={8}
               >
                 <Text style={styles.sectionAction}>Play all</Text>
@@ -181,7 +216,7 @@ export default function HomeScreen() {
             </View>
           </View>
         }
-        renderItem={({ item }) => <TrackRow track={item} contextQueue={recentTracks} />}
+        renderItem={({ item }) => <TrackRow track={item} contextQueue={shownTracks} />}
       />
     </SafeAreaView>
   );

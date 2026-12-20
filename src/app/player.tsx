@@ -1,12 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import {
   LayoutChangeEvent,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import Animated, {
@@ -36,6 +38,8 @@ export default function PlayerModal() {
   const skipNext = usePlayerStore((state) => state.skipNext);
   const skipPrevious = usePlayerStore((state) => state.skipPrevious);
   const seekTo = usePlayerStore((state) => state.seekTo);
+  const playbackError = usePlayerStore((state) => state.playbackError);
+  const setPlayerExpanded = usePlayerStore((state) => state.setPlayerExpanded);
   const toggleShuffle = usePlayerStore((state) => state.toggleShuffle);
   const cycleRepeat = usePlayerStore((state) => state.cycleRepeat);
 
@@ -45,6 +49,16 @@ export default function PlayerModal() {
   const toggleLike = useLibraryStore((state) => state.toggleLike);
 
   const [barWidth, setBarWidth] = useState(0);
+  const { width: windowWidth } = useWindowDimensions();
+
+  // Expand the global YouTube embed into this screen while focused;
+  // it shrinks back to the visible mini-player video on close.
+  useFocusEffect(
+    useCallback(() => {
+      setPlayerExpanded(true);
+      return () => setPlayerExpanded(false);
+    }, [setPlayerExpanded]),
+  );
   const artworkScale = useSharedValue(isPlaying ? 1 : 0.92);
 
   useEffect(() => {
@@ -122,14 +136,24 @@ export default function PlayerModal() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <Animated.View style={[styles.artworkWrap, artworkAnimStyle]}>
-          <ArtworkTile
-            artwork={currentTrack.artwork}
-            size={280}
-            borderRadius={28}
-            thumbnailUrl={currentTrack.thumbnailUrl}
+        {currentTrack.source === 'youtube' ? (
+          // The global official YouTube embed overlays this 16:9 slot.
+          <View
+            style={[
+              styles.embedSlot,
+              { height: ((windowWidth - spacing.lg * 2) * 9) / 16 },
+            ]}
           />
-        </Animated.View>
+        ) : (
+          <Animated.View style={[styles.artworkWrap, artworkAnimStyle]}>
+            <ArtworkTile
+              artwork={currentTrack.artwork}
+              size={280}
+              borderRadius={28}
+              thumbnailUrl={currentTrack.thumbnailUrl}
+            />
+          </Animated.View>
+        )}
 
         <View style={styles.trackMetaRow}>
           <View style={styles.trackCopy}>
@@ -251,12 +275,34 @@ export default function PlayerModal() {
           </Pressable>
         </View>
 
-        <View style={styles.queueNotice}>
-          <Ionicons name="information-circle-outline" size={16} color={colors.textMuted} />
-          <Text style={styles.queueNoticeText}>
-            Preview timeline — YouTube playback isn’t wired yet, so no audio plays for now.
-          </Text>
-        </View>
+        {playbackError ? (
+          <View style={styles.errorNotice}>
+            <Ionicons name="alert-circle-outline" size={18} color={colors.warning} />
+            <Text style={styles.errorNoticeText}>{playbackError}</Text>
+            {currentTrack.source === 'youtube' ? (
+              <Pressable
+                onPress={() =>
+                  void Linking.openURL(
+                    `https://www.youtube.com/watch?v=${currentTrack.id}`,
+                  )
+                }
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Open in YouTube"
+              >
+                <Text style={styles.errorAction}>Open in YouTube</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : currentTrack.source === 'youtube' ? (
+          <View style={styles.queueNotice}>
+            <Ionicons name="logo-youtube" size={16} color={colors.danger} />
+            <Text style={styles.queueNoticeText}>
+              Playing via the official YouTube embed. Background playback
+              isn’t available.
+            </Text>
+          </View>
+        ) : null}
 
         {queue.length > 0 ? (
           <View style={styles.queueSection}>
@@ -327,6 +373,32 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingBottom: spacing.xxxl,
   },
+  embedSlot: {
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.md,
+    marginBottom: spacing.xl,
+    borderRadius: 16,
+    backgroundColor: '#000',
+  },
+  errorNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginHorizontal: spacing.xl,
+    marginTop: spacing.xl,
+    padding: spacing.md,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 181, 71, 0.35)',
+    backgroundColor: 'rgba(255, 181, 71, 0.08)',
+  },
+  errorNoticeText: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    flex: 1,
+    lineHeight: 17,
+  },
+  errorAction: { ...typography.caption, color: colors.accent, fontWeight: '700' },
   artworkWrap: {
     alignItems: 'center',
     marginTop: spacing.lg,

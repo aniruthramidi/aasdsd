@@ -16,6 +16,7 @@ import {
   apiPlaylistToPlaylist, apiSongToTrack, tunelyApi,
   type ApiSearchResult, type SearchFilter,
 } from '@/services/api';
+import type { Album } from '@/types/music';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { useBackendUrl } from '@/stores/useSettingsStore';
@@ -43,6 +44,7 @@ export default function SearchScreen() {
   const [searching, setSearching] = useState(false);
   const [errorSet, setErrorSet] = useState<{ key: string; message: string } | null>(null);
   const [retryTick, setRetryTick] = useState(0);
+  const [featuredAlbums, setFeaturedAlbums] = useState<Album[] | null>(null);
   const requestId = useRef(0);
 
   const runSearch = useCallback(async (q: string, filter: Chip) => {
@@ -68,6 +70,15 @@ export default function SearchScreen() {
     const t = setTimeout(() => void runSearch(q, chip), 450);
     return () => clearTimeout(t);
   }, [query, chip, backendUrl, runSearch, retryTick]);
+
+  useEffect(() => {
+    if (!backendUrl) return;
+    let cancelled = false;
+    tunelyApi.featuredAlbums(20)
+      .then((albums) => { if (!cancelled) setFeaturedAlbums(albums); })
+      .catch(() => { if (!cancelled) setFeaturedAlbums([]); });
+    return () => { cancelled = true; };
+  }, [backendUrl]);
 
   const searchKey = `${chip}:${query.trim()}`;
   const results = resultSet?.key === searchKey ? resultSet.results : null;
@@ -97,10 +108,7 @@ export default function SearchScreen() {
       cacheRemotePlaylists([apiPlaylistToPlaylist(result)]);
       router.push({ pathname: '/playlist/[id]', params: { id: result.id } });
     } else if (result.type === 'album') {
-      try {
-        const tracks = await tunelyApi.albumTracks(result.id);
-        if (tracks[0]) { cacheRemoteTracks(tracks); playTrack(tracks[0], tracks); }
-      } catch { /* surfaced via empty queue; keep browsing */ }
+      router.push({ pathname: '/album/[id]', params: { id: result.id } });
     } else if (result.type === 'artist') {
       try {
         const tracks = await tunelyApi.artistTopSongs(result.id);
@@ -186,6 +194,38 @@ export default function SearchScreen() {
             }
           />
         )
+      ) : backendUrl ? (
+        <FlashList
+          data={featuredAlbums ?? []}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          ListHeaderComponent={
+            <Text style={styles.hint}>
+              Type at least 2 characters to search, or open a real album:
+            </Text>
+          }
+          renderItem={({ item }) => (
+            <ResultRow
+              result={{
+                type: 'album', id: item.id, title: item.title,
+                artist: item.artist, year: item.year ?? null,
+                thumbnailUrl: item.thumbnailUrl ?? null,
+              }}
+              onPress={() =>
+                router.push({ pathname: '/album/[id]', params: { id: item.id } })}
+            />
+          )}
+          ListEmptyComponent={
+            featuredAlbums === null ? (
+              <SkeletonRows count={6} />
+            ) : (
+              <EmptyState icon="disc-outline" title="No albums loaded"
+                description="Check the backend in Profile, then pull to retry search." />
+            )
+          }
+        />
       ) : (
         <FlashList
           data={demoTracks}
@@ -193,11 +233,7 @@ export default function SearchScreen() {
           contentContainerStyle={styles.listContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
-          ListHeaderComponent={
-            backendUrl ? (
-              <Text style={styles.hint}>Type at least 2 characters to search YouTube Music.</Text>
-            ) : null
-          }
+          ListHeaderComponent={null}
           renderItem={({ item }) => <TrackRow track={item} contextQueue={demoTracks} />}
           ListEmptyComponent={
             <EmptyState icon="search-outline" title="No matching tracks"

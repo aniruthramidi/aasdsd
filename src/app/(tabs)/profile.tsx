@@ -167,7 +167,7 @@ export default function ProfileScreen() {
           <TextInput
             value={draftUrl}
             onChangeText={setDraftUrl}
-            placeholder="https://tunely-backend.onrender.com"
+            placeholder="https://tunely-henna.vercel.app"
             placeholderTextColor={colors.textMuted}
             style={styles.urlInput}
             autoCapitalize="none" autoCorrect={false}

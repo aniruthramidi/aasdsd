@@ -1,0 +1,191 @@
+import { Ionicons } from '@expo/vector-icons';
+import { FlashList } from '@shopify/flash-list';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { Image, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { ArtworkTile } from '@/components/ArtworkTile';
+import { EmptyState } from '@/components/EmptyState';
+import { SkeletonRows } from '@/components/Skeleton';
+import { TrackRow } from '@/components/TrackRow';
+import { tunelyApi } from '@/services/api';
+import { useLibraryStore } from '@/stores/useLibraryStore';
+import { usePlayerStore } from '@/stores/usePlayerStore';
+import { colors, radii, spacing, typography } from '@/theme/tokens';
+import type { Album, Track } from '@/types/music';
+
+export default function AlbumDetailScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const playTrack = usePlayerStore((s) => s.playTrack);
+  const cacheRemoteTracks = useLibraryStore((s) => s.cacheRemoteTracks);
+  const [album, setAlbum] = useState<Album | null>(null);
+  const [tracks, setTracks] = useState<Track[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!id) return;
+    try {
+      const result = await tunelyApi.album(id);
+      setAlbum(result.album);
+      setTracks(result.tracks);
+      cacheRemoteTracks(result.tracks);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load this album.');
+    }
+  }, [id, cacheRemoteTracks]);
+
+  useEffect(() => {
+    const t = setTimeout(() => void load(), 0);
+    return () => clearTimeout(t);
+  }, [load]);
+
+  const loading = !album && !error;
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+      <View style={styles.topBar}>
+        <Pressable
+          onPress={() => router.back()}
+          style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
+          <Ionicons name="chevron-back" size={22} color={colors.textPrimary} />
+        </Pressable>
+        <Text style={styles.topTitle}>Album</Text>
+        <View style={styles.topSpacer} />
+      </View>
+
+      <FlashList
+        data={tracks}
+        keyExtractor={(item, index) => `${item.id}-${index}`}
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={async () => {
+              setRefreshing(true);
+              await load();
+              setRefreshing(false);
+            }}
+            tintColor={colors.accent}
+            colors={[colors.accent]}
+          />
+        }
+        ListHeaderComponent={
+          album ? (
+            <View style={styles.hero}>
+              {album.thumbnailUrl ? (
+                <Image source={{ uri: album.thumbnailUrl }} style={styles.heroArt} />
+              ) : (
+                <ArtworkTile
+                  artwork={{ primary: '#163A3E', secondary: '#2EE59D', glow: '#536DFE', icon: 'disc' }}
+                  size={184}
+                  borderRadius={22}
+                />
+              )}
+              <View style={styles.heroCopy}>
+                <Text style={styles.title}>{album.title}</Text>
+                <Text style={styles.meta}>
+                  {album.artist}
+                  {album.year ? ` · ${album.year}` : ''} · {tracks.length} tracks
+                </Text>
+              </View>
+              {tracks.length > 0 ? (
+                <Pressable
+                  onPress={() => playTrack(tracks[0], tracks)}
+                  style={({ pressed }) => [styles.playAll, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Play album"
+                >
+                  <Ionicons name="play" size={18} color={colors.accentText} />
+                  <Text style={styles.playAllText}>Play album</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null
+        }
+        renderItem={({ item, index }) => (
+          <TrackRow track={item} index={index} contextQueue={tracks} showIndex />
+        )}
+        ListEmptyComponent={
+          loading ? (
+            <SkeletonRows count={8} />
+          ) : error ? (
+            <EmptyState
+              icon="cloud-offline-outline"
+              title="Couldn't load album"
+              description={error}
+              actionLabel="Retry"
+              onAction={() => void load()}
+            />
+          ) : (
+            <EmptyState
+              icon="disc-outline"
+              title="No tracks on this album"
+              description="YouTube Music returned no playable tracks for it."
+            />
+          )
+        }
+      />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: colors.bg },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceElevated,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topTitle: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+  },
+  topSpacer: { width: 38 },
+  listContent: { paddingBottom: 120 },
+  hero: {
+    alignItems: 'center',
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xl,
+    gap: spacing.lg,
+  },
+  heroArt: { width: 184, height: 184, borderRadius: 22 },
+  heroCopy: { alignItems: 'center', gap: spacing.xs + 2 },
+  title: {
+    ...typography.hero,
+    fontSize: 26,
+    color: colors.textPrimary,
+    textAlign: 'center',
+  },
+  meta: { ...typography.body, color: colors.textSecondary, textAlign: 'center' },
+  playAll: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.accent,
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.md,
+  },
+  playAllText: { ...typography.subtitle, color: colors.accentText, fontWeight: '700' },
+  pressed: { opacity: 0.8 },
+});

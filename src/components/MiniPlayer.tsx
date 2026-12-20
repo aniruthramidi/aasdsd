@@ -37,13 +37,18 @@ export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
         accessibilityRole="button"
         accessibilityLabel={`Now playing ${currentTrack.title} by ${currentTrack.artist}. Tap to expand.`}
       >
-        <ArtworkTile
-          artwork={currentTrack.artwork}
-          size={42}
-          borderRadius={9}
-          showRing={false}
-          thumbnailUrl={currentTrack.thumbnailUrl}
-        />
+        {currentTrack.source === 'youtube' ? (
+          // The global YouTube embed renders as a visible mini video here.
+          <View style={styles.videoSlot} />
+        ) : (
+          <ArtworkTile
+            artwork={currentTrack.artwork}
+            size={42}
+            borderRadius={9}
+            showRing={false}
+            thumbnailUrl={currentTrack.thumbnailUrl}
+          />
+        )}
 
         <View style={styles.meta}>
           <Text numberOfLines={1} style={styles.title}>
@@ -126,6 +131,7 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.92,
   },
+  videoSlot: { width: 72, height: 40, borderRadius: 8, backgroundColor: '#000' },
   meta: {
     flex: 1,
     gap: 1,

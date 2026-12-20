@@ -16,9 +16,9 @@ import { tunelyApi } from '@/services/api';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { useBackendUrl } from '@/stores/useSettingsStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
-import type { Playlist, Track } from '@/types/music';
+import type { Album, Playlist, Track } from '@/types/music';
 
-type FilterTab = 'playlists' | 'liked';
+type FilterTab = 'playlists' | 'albums' | 'liked';
 
 export default function LibraryScreen() {
   const backendUrl = useBackendUrl();
@@ -32,6 +32,8 @@ export default function LibraryScreen() {
   const [tab, setTab] = useState<FilterTab>('playlists');
   const [remotePlaylists, setRemotePlaylists] = useState<Playlist[] | null>(null);
   const [remoteLiked, setRemoteLiked] = useState<Track[] | null>(null);
+  const [albums, setAlbums] = useState<Album[] | null>(null);
+  const [albumsAreLibrary, setAlbumsAreLibrary] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
@@ -45,13 +47,17 @@ export default function LibraryScreen() {
       const status = await tunelyApi.authStatus();
       if (!status.linked) {
         setRemotePlaylists(null); setRemoteLiked(null);
-        setNotice('YouTube account not linked yet — showing your local library. Link it in Profile.');
+        setNotice('YouTube account not linked yet — showing real featured albums and playlists you create here. Link it in Profile for your own library.');
+        const featured = await tunelyApi.featuredAlbums(20).catch(() => []);
+        setAlbums(featured); setAlbumsAreLibrary(false);
         return;
       }
-      const [pls, liked] = await Promise.all([
+      const [pls, liked, libraryAlbums] = await Promise.all([
         tunelyApi.libraryPlaylists(), tunelyApi.likedSongs(),
+        tunelyApi.libraryAlbums().catch(() => [] as Album[]),
       ]);
       setRemotePlaylists(pls); setRemoteLiked(liked); setNotice(null);
+      setAlbums(libraryAlbums); setAlbumsAreLibrary(true);
       cacheRemotePlaylists(pls); cacheRemoteTracks(liked);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Could not load your YouTube library.');
@@ -64,13 +70,16 @@ export default function LibraryScreen() {
     setRefreshing(true); await loadRemote(); setRefreshing(false);
   }, [loadRemote]);
 
-  const shownPlaylists = backendUrl ? (remotePlaylists ?? playlists) : playlists;
+  const localPlaylists = playlists.filter((pl) => !pl.isSystem);
+  const shownPlaylists = backendUrl
+    ? (remotePlaylists ?? localPlaylists)
+    : playlists;
   const loading = Boolean(backendUrl && !remotePlaylists && !notice);
   const likedTracks = useMemo(
     () => likedTrackIds
-      .map((id) => TRACK_BY_ID[id] ?? remoteTracksById[id])
+      .map((id) => (backendUrl ? remoteTracksById[id] : TRACK_BY_ID[id] ?? remoteTracksById[id]))
       .filter((t): t is Track => Boolean(t)),
-    [likedTrackIds, remoteTracksById],
+    [likedTrackIds, remoteTracksById, backendUrl],
   );
   const shownLiked = backendUrl ? (remoteLiked ?? likedTracks) : likedTracks;
 
@@ -117,11 +126,15 @@ export default function LibraryScreen() {
       />
 
       <View style={styles.segmented}>
-        {(['playlists', 'liked'] as FilterTab[]).map((key) => (
+        {(['playlists', 'albums', 'liked'] as FilterTab[]).map((key) => (
           <Pressable key={key} onPress={() => setTab(key)}
             style={[styles.segmentBtn, tab === key && styles.segmentActive]}>
             <Text style={[styles.segmentText, tab === key && styles.segmentTextActive]}>
-              {key === 'playlists' ? `Playlists (${shownPlaylists.length})` : `Liked (${shownLiked.length})`}
+              {key === 'playlists'
+                ? `Playlists (${shownPlaylists.length})`
+                : key === 'albums'
+                  ? `Albums (${albums?.length ?? 0})`
+                  : `Liked (${shownLiked.length})`}
             </Text>
           </Pressable>
         ))}
@@ -137,6 +150,35 @@ export default function LibraryScreen() {
 
       {loading && !remotePlaylists && backendUrl ? (
         <SkeletonRows count={6} />
+      ) : tab === 'albums' ? (
+        <FlashList
+          data={albums ?? []}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+          refreshControl={refreshControl}
+          ListHeaderComponent={
+            albums && albums.length > 0 ? (
+              <Text style={styles.albumsHint}>
+                {albumsAreLibrary
+                  ? 'Albums in your linked YouTube library'
+                  : 'Real featured albums from YouTube Music'}
+              </Text>
+            ) : null
+          }
+          renderItem={({ item }) => (
+            <AlbumRow album={item}
+              onPress={() => router.push({ pathname: '/album/[id]', params: { id: item.id } })} />
+          )}
+          ListEmptyComponent={
+            albums === null && backendUrl ? (
+              <SkeletonRows count={6} />
+            ) : (
+              <EmptyState icon="disc-outline" title="No albums yet"
+                description="Link your YouTube account in Profile, or search for an album." />
+            )
+          }
+        />
       ) : tab === 'playlists' ? (
         <FlashList
           data={shownPlaylists}
@@ -201,6 +243,25 @@ export default function LibraryScreen() {
   );
 }
 
+function AlbumRow({ album, onPress }: { album: Album; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} android_ripple={{ color: colors.surfacePressed }}
+      style={({ pressed }) => [styles.playlistRow, pressed && styles.rowPressed]}
+      accessibilityRole="button" accessibilityLabel={`Open album ${album.title}`}>
+      <ArtworkTile
+        artwork={{ primary: '#163A3E', secondary: '#2EE59D', glow: '#536DFE', icon: 'disc' }}
+        size={58} borderRadius={12} showRing={false} thumbnailUrl={album.thumbnailUrl} />
+      <View style={styles.playlistMeta}>
+        <Text numberOfLines={1} style={styles.playlistTitle}>{album.title}</Text>
+        <Text numberOfLines={1} style={styles.playlistSubtitle}>
+          {album.artist}{album.year ? ` · ${album.year}` : ''}
+        </Text>
+      </View>
+      <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+    </Pressable>
+  );
+}
+
 function PlaylistRow({ playlist, onPress }: { playlist: Playlist; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} android_ripple={{ color: colors.surfacePressed }}
@@ -245,6 +306,10 @@ const styles = StyleSheet.create({
   noticeText: { ...typography.caption, color: colors.textSecondary, flex: 1, lineHeight: 17 },
   noticeAction: { ...typography.caption, color: colors.accent, fontWeight: '700' },
   listContent: { paddingBottom: 112 },
+  albumsHint: {
+    ...typography.caption, color: colors.textMuted,
+    paddingHorizontal: spacing.lg, paddingBottom: spacing.sm,
+  },
   playlistRow: {
     flexDirection: 'row', alignItems: 'center',
     paddingHorizontal: spacing.lg, paddingVertical: spacing.sm + 2, gap: spacing.md,

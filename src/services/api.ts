@@ -6,7 +6,7 @@
  * via the device flow; the app only holds the backend session cookie.
  */
 import { getBackendUrl } from '@/stores/useSettingsStore';
-import type { Playlist, Track } from '@/types/music';
+import type { Album, Playlist, Track } from '@/types/music';
 
 export const isApiConfigured = () => getBackendUrl().length > 0;
 
@@ -24,7 +24,7 @@ export interface ApiPlaylist {
 }
 export interface ApiAlbum {
   type: 'album'; id: string; title: string; artist?: string | null;
-  year?: string | number | null; thumbnailUrl: string | null; tracks?: ApiSong[] | null;
+  year?: string | number | null; thumbnailUrl: string | null; tracks?: ApiSong[] | null; trackCount?: number | null;
 }
 export interface ApiArtist {
   type: 'artist'; id: string; title: string; name?: string;
@@ -73,6 +73,14 @@ export function apiSongToTrack(song: ApiSong): Track {
     genre: 'YouTube Music', year: new Date().getFullYear(), bpm: 0,
     artwork: FALLBACK_ARTWORK, thumbnailUrl: song.thumbnailUrl ?? undefined,
     source: 'youtube',
+  };
+}
+
+export function apiAlbumToAlbum(al: ApiAlbum): Album {
+  return {
+    id: al.id, title: al.title, artist: al.artist ?? 'Unknown artist',
+    year: al.year ?? null, thumbnailUrl: al.thumbnailUrl ?? undefined,
+    trackCount: al.trackCount ?? undefined, source: 'youtube',
   };
 }
 
@@ -129,8 +137,33 @@ export const tunelyApi = {
     const { results } = await tunelyApi.search(q, 'songs');
     return (results as ApiSong[]).filter((r) => r.id).map(apiSongToTrack);
   },
-  charts: async (country = 'IN'): Promise<Track[]> =>
-    chartSongs(await request<unknown>(`/api/charts?country=${country}`)),
+  charts: async (country = 'IN'): Promise<Track[]> => {
+    try {
+      const { tracks } = await request<{ tracks: ApiSong[] }>(
+        `/api/trending?country=${country}`);
+      const mapped = tracks.filter((t) => t.id).map(apiSongToTrack);
+      if (mapped.length) return mapped;
+    } catch { /* older backend: fall through to raw charts parsing */ }
+    return chartSongs(await request<unknown>(`/api/charts?country=${country}`));
+  },
+  featuredAlbums: async (limit = 20): Promise<Album[]> => {
+    const { albums } = await request<{ albums: ApiAlbum[] }>(
+      `/api/featured-albums?limit=${limit}`);
+    return albums.filter((a) => a.id).map(apiAlbumToAlbum);
+  },
+  album: async (id: string): Promise<{ album: Album; tracks: Track[] }> => {
+    const raw = await request<ApiAlbum>(`/api/albums/${encodeURIComponent(id)}`);
+    const tracks = (raw.tracks ?? []).filter((t) => t.id).map((t) => ({
+      ...apiSongToTrack(t),
+      album: t.album?.title ?? raw.title,
+      thumbnailUrl: t.thumbnailUrl ?? raw.thumbnailUrl ?? undefined,
+    }));
+    return { album: { ...apiAlbumToAlbum(raw), trackCount: tracks.length || raw.trackCount || undefined }, tracks };
+  },
+  libraryAlbums: async (): Promise<Album[]> => {
+    const { albums } = await request<{ albums: ApiAlbum[] }>('/api/library/albums');
+    return albums.filter((a) => a.id).map(apiAlbumToAlbum);
+  },
   playlist: async (id: string): Promise<{ playlist: Playlist; tracks: Track[] }> => {
     const pl = await request<ApiPlaylist>(`/api/playlists/${encodeURIComponent(id)}`);
     return {

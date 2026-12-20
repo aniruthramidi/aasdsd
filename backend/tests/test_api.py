@@ -21,6 +21,8 @@ class FakePublic:
                 {"resultType": "playlist", "playlistId": "PL1", "title": "Mix", "count": "12"}]
     def get_playlist(self, pid, limit=100):
         return {"id": pid, "title": "Mix", "tracks": [SONG]}
+    def get_charts(self, country="ZZ"):
+        return {"videos": [{"title": "Trending", "playlistId": "PLtrend"}]}
 
 class FakeAuthed(FakePublic):
     def __init__(self): self.calls = []
@@ -118,3 +120,12 @@ def test_link_then_library_create_and_like(tmp_path, monkeypatch):
 
     c.post("/api/auth/logout")
     assert c.get("/api/library/playlists").status_code == 401
+
+
+def test_featured_albums_and_trending(tmp_path):
+    c, _ = make_client(tmp_path)
+    albums = c.get("/api/featured-albums").json()["albums"]
+    assert albums and albums[0]["type"] == "album" and albums[0]["id"] == "MPRE1"
+    assert len({a["id"] for a in albums}) == len(albums)  # deduped
+    tracks = c.get("/api/trending", params={"country": "IN"}).json()["tracks"]
+    assert tracks and tracks[0]["id"] == "abc123"

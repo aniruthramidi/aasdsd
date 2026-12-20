@@ -24,6 +24,16 @@ export interface Track {
   source?: 'demo' | 'youtube';
 }
 
+export interface Album {
+  id: string;
+  title: string;
+  artist: string;
+  year?: string | number | null;
+  thumbnailUrl?: string;
+  trackCount?: number;
+  source?: 'youtube';
+}
+
 export interface Playlist {
   id: string;
   title: string;

@@ -28,7 +28,8 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 Point the app at it: set `EXPO_PUBLIC_API_URL=http://<your-LAN-IP>:8000`
 in the repo-root `.env` (localhost only works on web/simulator), then
-`npx expo start`. Unset = demo catalog, exactly as before.
+`npx expo start`. Unset = the default hosted backend
+`https://tunely-henna.vercel.app` (editable in Profile → Backend).
 
 ## Google Cloud setup (one time, for account linking)
 
@@ -56,6 +57,8 @@ Public (no key, no login):
 | GET | `/api/health` | status + whether Google linking is configured |
 | GET | `/api/search?q=&filter=songs\|albums\|artists\|playlists&limit=` | normalized results |
 | GET | `/api/songs/{videoId}` | song details |
+| GET | `/api/featured-albums?limit=` | real albums for Home/Search/Library |
+| GET | `/api/trending?country=IN` | trending tracks resolved from charts |
 | GET | `/api/albums/{browseId}` | album + tracks |
 | GET | `/api/artists/{channelId}` | artist + top songs/albums |
 | GET | `/api/playlists/{playlistId}` | playlist + tracks |

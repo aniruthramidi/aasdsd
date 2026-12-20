@@ -1,10 +1,12 @@
 import { create } from 'zustand';
-import { deleteSecureItem, getSecureItem, setSecureItem } from '@/services/storage';
+import { getSecureItem, setSecureItem } from '@/services/storage';
 
 const BACKEND_URL_KEY = 'tunely.backendUrl';
 
+export const DEFAULT_BACKEND_URL = 'https://tunely-henna.vercel.app';
 export const ENV_BACKEND_URL =
-  process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/$/, '') ?? '';
+  process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/$/, '') || DEFAULT_BACKEND_URL;
+const NO_BACKEND_SENTINEL = '__tunely_no_backend__';
 
 export function normalizeBackendUrl(raw: string): string {
   let url = raw.trim().replace(/\/$/, '');
@@ -26,7 +28,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   hydrate: async () => {
     try {
       const saved = await getSecureItem(BACKEND_URL_KEY);
-      set({ backendUrl: saved ? normalizeBackendUrl(saved) : ENV_BACKEND_URL, hydrated: true });
+      set({ backendUrl: saved === NO_BACKEND_SENTINEL ? '' : saved ? normalizeBackendUrl(saved) : ENV_BACKEND_URL, hydrated: true });
     } catch {
       set({ hydrated: true });
     }
@@ -36,8 +38,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     const url = normalizeBackendUrl(raw);
     set({ backendUrl: url });
     try {
-      if (url) await setSecureItem(BACKEND_URL_KEY, url);
-      else await deleteSecureItem(BACKEND_URL_KEY);
+      await setSecureItem(BACKEND_URL_KEY, url || NO_BACKEND_SENTINEL);
     } catch {
       // Keep the in-memory value even if persistence fails.
     }

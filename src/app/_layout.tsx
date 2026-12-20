@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { PlaybackTimer } from '@/components/PlaybackTimer';
+import { YouTubeEmbedPlayer } from '@/components/YouTubeEmbedPlayer';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useSettingsStore } from '@/stores/useSettingsStore';
 import { colors } from '@/theme/tokens';
@@ -56,7 +56,6 @@ function RootNavigator() {
 
   return (
     <>
-      <PlaybackTimer />
       <Stack
         screenOptions={{
           headerShown: false,
@@ -73,6 +72,13 @@ function RootNavigator() {
           }}
         />
         <Stack.Screen
+          name="album/[id]"
+          options={{
+            animation: 'slide_from_right',
+            contentStyle: { backgroundColor: colors.bg },
+          }}
+        />
+        <Stack.Screen
           name="player"
           options={{
             presentation: 'modal',
@@ -81,6 +87,7 @@ function RootNavigator() {
           }}
         />
       </Stack>
+      <YouTubeEmbedPlayer />
     </>
   );
 }
