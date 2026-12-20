@@ -1,10 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
   LayoutChangeEvent,
   Linking,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -57,6 +58,23 @@ export default function PlayerModal() {
   const [showQueue, setShowQueue] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const [showLyricsNote, setShowLyricsNote] = useState(false);
+  const volumePan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: (e) => {
+          if (volumeWidth > 0)
+            setVolume(Math.min(1, Math.max(0, e.nativeEvent.locationX / volumeWidth)));
+        },
+        onPanResponderMove: (e) => {
+          if (volumeWidth > 0)
+            setVolume(Math.min(1, Math.max(0, e.nativeEvent.locationX / volumeWidth)));
+        },
+        onPanResponderTerminationRequest: () => false,
+      }),
+    [setVolume, volumeWidth],
+  );
   const scrollRef = useRef<{ scrollToEnd: (o?: { animated?: boolean }) => void } | null>(null);
 
   useFocusEffect(
@@ -94,10 +112,6 @@ export default function PlayerModal() {
     seekTo(Math.min(1, Math.max(0, x / barWidth)) * displayDurationMs);
   };
   const onVolumeLayout = (e: LayoutChangeEvent) => setVolumeWidth(e.nativeEvent.layout.width);
-  const onVolume = (x: number) => {
-    if (volumeWidth <= 0) return;
-    setVolume(Math.min(1, Math.max(0, x / volumeWidth)));
-  };
 
   const toggleFullSong = () => {
     const next = playbackMode === 'youtube' ? 'preview' : 'youtube';
@@ -229,19 +243,29 @@ export default function PlayerModal() {
           </View>
 
           <View style={styles.volumeRow}>
-            <Ionicons name="volume-low" size={18} color="rgba(255,255,255,0.75)" />
-            <Pressable
+            <Pressable onPress={() => setVolume(0)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Mute">
+              <Ionicons name={volume === 0 ? 'volume-mute' : 'volume-low'} size={18} color="rgba(255,255,255,0.75)" />
+            </Pressable>
+            <View
+              {...volumePan.panHandlers}
               onLayout={onVolumeLayout}
-              onPress={(e) => onVolume(e.nativeEvent.locationX)}
               style={styles.volumeHit}
               accessibilityRole="adjustable"
               accessibilityLabel="Volume"
+              accessibilityValue={{ min: 0, max: 100, now: Math.round(volume * 100) }}
+              accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+              onAccessibilityAction={(e) =>
+                setVolume(volume + (e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1))
+              }
             >
               <View style={styles.volumeTrack}>
                 <View style={[styles.volumeFill, { width: `${volume * 100}%` }]} />
+                <View style={[styles.volumeThumb, { left: `${volume * 100}%` }]} />
               </View>
+            </View>
+            <Pressable onPress={() => setVolume(1)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Maximum volume">
+              <Ionicons name="volume-high" size={20} color="rgba(255,255,255,0.75)" />
             </Pressable>
-            <Ionicons name="volume-high" size={20} color="rgba(255,255,255,0.75)" />
           </View>
 
           <View style={styles.bottomRow}>
@@ -379,10 +403,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: spacing.md,
     paddingHorizontal: spacing.xxl, marginTop: 40,
   },
-  volumeHit: { flex: 1, paddingVertical: spacing.sm },
+  volumeHit: { flex: 1, paddingVertical: spacing.md, justifyContent: 'center' },
   volumeTrack: {
-    height: 5, borderRadius: 3,
-    backgroundColor: 'rgba(255,255,255,0.25)', overflow: 'hidden',
+    height: 5, borderRadius: 3, justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.25)',
+  },
+  volumeThumb: {
+    position: 'absolute', width: 16, height: 16, borderRadius: 8,
+    marginLeft: -8, backgroundColor: '#fff',
+    shadowColor: '#000', shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.35, shadowRadius: 2, elevation: 3,
   },
   volumeFill: { height: '100%', borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.9)' },
   bottomRow: {

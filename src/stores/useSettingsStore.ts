@@ -3,9 +3,9 @@ import { getSecureItem, setSecureItem } from '@/services/storage';
 
 const BACKEND_URL_KEY = 'tunely.backendUrl';
 
+// Hardcoded hosted backend: the app launches with NO .env file and no
+// setup. Users can still override it in Profile (persisted on-device).
 export const DEFAULT_BACKEND_URL = 'https://tunely-henna.vercel.app';
-export const ENV_BACKEND_URL =
-  process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/$/, '') || DEFAULT_BACKEND_URL;
 
 export function normalizeBackendUrl(raw: string): string {
   let url = raw.trim().replace(/\/$/, '');
@@ -21,13 +21,13 @@ interface SettingsState {
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
-  backendUrl: ENV_BACKEND_URL,
+  backendUrl: DEFAULT_BACKEND_URL,
   hydrated: false,
 
   hydrate: async () => {
     try {
       const saved = await getSecureItem(BACKEND_URL_KEY);
-      set({ backendUrl: saved ? normalizeBackendUrl(saved) : ENV_BACKEND_URL, hydrated: true });
+      set({ backendUrl: saved ? normalizeBackendUrl(saved) : DEFAULT_BACKEND_URL, hydrated: true });
     } catch {
       set({ hydrated: true });
     }

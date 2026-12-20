@@ -23,7 +23,7 @@ import { colors, spacing, typography } from '@/theme/tokens';
  * No stream extraction — playback is YouTube's own embed.
  */
 
-function embedHtml(videoId: string, startSeconds: number): string {
+function embedHtml(videoId: string, startSeconds: number, initialVolume: number): string {
   const safeId = videoId.replace(/[^A-Za-z0-9_-]/g, '');
   const start = Math.max(0, Math.floor(startSeconds));
   return `<!DOCTYPE html><html><head>
@@ -35,7 +35,9 @@ function embedHtml(videoId: string, startSeconds: number): string {
 <script>
 var player=null, timer=null;
 function post(obj){ if(window.ReactNativeWebView){ window.ReactNativeWebView.postMessage(JSON.stringify(obj)); } }
-function unmutePlay(p){ try{ p.unMute(); p.setVolume(100); }catch(e){} p.playVideo(); }
+var vol=${Math.round(Math.min(1, Math.max(0, initialVolume)) * 100)};
+function applyVolume(p){ try{ if(vol>0) p.unMute(); else p.mute(); p.setVolume(vol); }catch(e){} }
+function unmutePlay(p){ applyVolume(p); p.playVideo(); }
 function onYouTubeIframeAPIReady(){
   player=new YT.Player('player',{
     videoId:${JSON.stringify(safeId)},
@@ -44,7 +46,7 @@ function onYouTubeIframeAPIReady(){
       onReady:function(e){ post({type:'ready'}); unmutePlay(e.target); startTimer(); },
       onStateChange:function(e){
         post({type:'state',state:e.data});
-        if(e.data===1){ try{ e.target.unMute(); }catch(err){} }
+        if(e.data===1){ applyVolume(e.target); }
       },
       onError:function(e){ post({type:'error',code:e.data}); }
     }
@@ -63,7 +65,7 @@ window.__tunelyCmd=function(cmd,arg){
   if(cmd==='play') unmutePlay(player);
   else if(cmd==='pause') player.pauseVideo();
   else if(cmd==='seek') player.seekTo(arg,true);
-  else if(cmd==='volume'){ try{ if(arg>0) player.unMute(); player.setVolume(arg); }catch(e){} }
+  else if(cmd==='volume'){ vol=arg; applyVolume(player); }
 };
 </script></body></html>`;
 }
@@ -146,6 +148,7 @@ export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }
       if (msg.type === 'ready') {
         readyRef.current = true;
         setStatus('ready');
+        inject('volume', Math.round(usePlayerStore.getState().volume * 100));
         if (usePlayerStore.getState().isPlaying) inject('play');
       } else if (msg.type === 'state') {
         if (msg.state === 1) {
@@ -178,7 +181,7 @@ export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }
         key={mountKey}
         ref={webRef}
         source={{
-          html: embedHtml(videoId, startSeconds),
+          html: embedHtml(videoId, startSeconds, usePlayerStore.getState().volume),
           baseUrl: 'https://tunely-henna.vercel.app',
         }}
         style={styles.webview}

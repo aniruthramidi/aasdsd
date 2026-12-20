@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getSecureItem, setSecureItem } from '@/services/storage';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import type { RepeatMode, Track } from '@/types/music';
 
@@ -41,6 +42,14 @@ interface PlayerState {
 }
 
 const REPEAT_CYCLE: RepeatMode[] = ['off', 'all', 'one'];
+const VOLUME_KEY = 'tunely.volume';
+let volumeSaveTimer: ReturnType<typeof setTimeout> | null = null;
+function persistVolume(volume: number) {
+  if (volumeSaveTimer) clearTimeout(volumeSaveTimer);
+  volumeSaveTimer = setTimeout(() => {
+    void setSecureItem(VOLUME_KEY, String(volume)).catch(() => {});
+  }, 250);
+}
 export const NO_AUDIO =
   'This track has no playable source. Search YouTube Music for a real track.';
 
@@ -76,7 +85,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   previewArtworkUrl: null,
   previewDurationMs: 30000,
   volume: 0.8,
-  setVolume: (volume) => set({ volume: Math.min(1, Math.max(0, volume)) }),
+  setVolume: (volume) => {
+    const clamped = Math.min(1, Math.max(0, volume));
+    set({ volume: clamped });
+    persistVolume(clamped);
+  },
 
   playTrack: (track, contextQueue) => {
     const baseQueue = contextQueue && contextQueue.length > 0 ? contextQueue : get().queue;
@@ -223,3 +236,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
   handleEmbedEnded: () => get().skipNext(),
 }));
+
+// Restore persisted volume on launch (no setup needed).
+void getSecureItem(VOLUME_KEY)
+  .then((saved) => {
+    const parsed = saved == null ? NaN : Number(saved);
+    if (Number.isFinite(parsed)) {
+      usePlayerStore.setState({ volume: Math.min(1, Math.max(0, parsed)) });
+    }
+  })
+  .catch(() => {});

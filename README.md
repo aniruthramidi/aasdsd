@@ -20,3 +20,4 @@ npx expo start        # scan QR with Expo Go
 ```
 
 The app uses the hosted Tunely backend by default; all music comes from the real backend.
+No `.env` file is needed to launch the app.

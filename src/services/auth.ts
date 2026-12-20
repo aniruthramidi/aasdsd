@@ -19,17 +19,13 @@ export interface OAuthConfig {
 }
 
 export function getOAuthConfig(): OAuthConfig {
-  const clientId = process.env.EXPO_PUBLIC_OAUTH_CLIENT_ID?.trim() ?? '';
-  const authorizationEndpoint =
-    process.env.EXPO_PUBLIC_OAUTH_AUTHORIZATION_ENDPOINT?.trim() || DEFAULT_AUTH_ENDPOINT;
-  const tokenEndpoint =
-    process.env.EXPO_PUBLIC_OAUTH_TOKEN_ENDPOINT?.trim() || DEFAULT_TOKEN_ENDPOINT;
-  const revocationEndpoint =
-    process.env.EXPO_PUBLIC_OAUTH_REVOCATION_ENDPOINT?.trim() || undefined;
-  const rawScopes = process.env.EXPO_PUBLIC_OAUTH_SCOPES?.trim();
-  const scopes = rawScopes
-    ? rawScopes.split(/\s+/).filter(Boolean)
-    : DEFAULT_SCOPES;
+  // No .env needed at launch: YouTube linking is server-side via the
+  // backend device flow, so no client OAuth config is required here.
+  const clientId = '';
+  const authorizationEndpoint = DEFAULT_AUTH_ENDPOINT;
+  const tokenEndpoint = DEFAULT_TOKEN_ENDPOINT;
+  const revocationEndpoint = undefined;
+  const scopes = DEFAULT_SCOPES;
 
   const redirectUri = AuthSession.makeRedirectUri({
     scheme: 'tunely',

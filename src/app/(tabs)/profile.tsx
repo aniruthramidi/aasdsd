@@ -11,7 +11,7 @@ import { tunelyApi } from '@/services/api';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
-import { ENV_BACKEND_URL, useSettingsStore } from '@/stores/useSettingsStore';
+import { DEFAULT_BACKEND_URL, useSettingsStore } from '@/stores/useSettingsStore';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
 
 type LinkState =
@@ -188,8 +188,8 @@ export default function ProfileScreen() {
             ) : null}
           </View>
           {saveNote ? <Text style={styles.saveNote}>{saveNote}</Text> : null}
-          {ENV_BACKEND_URL && backendUrl !== ENV_BACKEND_URL ? (
-            <Text style={styles.helper}>Overriding the built-in default ({ENV_BACKEND_URL}).</Text>
+          {backendUrl !== DEFAULT_BACKEND_URL ? (
+            <Text style={styles.helper}>Overriding the built-in default ({DEFAULT_BACKEND_URL}).</Text>
           ) : null}
         </View>
 

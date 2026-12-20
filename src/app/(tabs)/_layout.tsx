@@ -5,11 +5,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MiniPlayer } from '@/components/MiniPlayer';
 import { colors, spacing } from '@/theme/tokens';
 
-export const TAB_BAR_HEIGHT = 64;
+export const TAB_BAR_HEIGHT = 62;
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
-  const tabBottom = Math.max(insets.bottom, spacing.sm);
+  const tabBarHeight = TAB_BAR_HEIGHT + insets.bottom;
 
   return (
     <View style={styles.container}>
@@ -17,29 +17,31 @@ export default function TabsLayout() {
         screenOptions={{
           headerShown: false,
           tabBarActiveTintColor: colors.accent,
-          tabBarInactiveTintColor: '#fff',
+          tabBarInactiveTintColor: colors.textMuted,
           tabBarHideOnKeyboard: true,
           tabBarStyle: {
-            position: 'absolute',
-            left: spacing.md,
-            right: spacing.md,
-            bottom: tabBottom,
-            height: TAB_BAR_HEIGHT,
-            borderRadius: TAB_BAR_HEIGHT / 2,
             backgroundColor: colors.tabBar,
-            borderTopWidth: 0,
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: 'rgba(255,255,255,0.14)',
-            paddingTop: 8,
-            paddingBottom: 8,
-            shadowColor: '#000',
-            shadowOffset: { width: 0, height: 10 },
-            shadowOpacity: 0.5,
-            shadowRadius: 20,
-            elevation: 16,
+            borderTopColor: colors.borderSubtle,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            height: tabBarHeight,
+            paddingTop: spacing.xs + 2,
+            paddingBottom: Math.max(insets.bottom, spacing.xs),
+            paddingHorizontal: spacing.sm,
           },
-          tabBarLabelStyle: { fontSize: 11, fontWeight: '600', marginTop: 2 },
-          tabBarItemStyle: { paddingTop: 2 },
+          tabBarLabelStyle: {
+            fontSize: 11,
+            fontWeight: '600',
+            marginTop: 2,
+            textAlign: 'center',
+            alignSelf: 'center',
+          },
+          tabBarItemStyle: {
+            flex: 1,
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingTop: 4,
+          },
+          tabBarIconStyle: { alignSelf: 'center', marginHorizontal: 'auto' },
         }}
       >
         <Tabs.Screen
@@ -47,7 +49,7 @@ export default function TabsLayout() {
           options={{
             title: 'Home',
             tabBarIcon: ({ focused }) => (
-              <Ionicons name={focused ? 'home' : 'home-outline'} size={23} color={focused ? colors.accent : '#fff'} />
+              <Ionicons name={focused ? 'home' : 'home-outline'} size={22} color={focused ? colors.accent : colors.textMuted} />
             ),
           }}
         />
@@ -56,7 +58,7 @@ export default function TabsLayout() {
           options={{
             title: 'Search',
             tabBarIcon: ({ focused }) => (
-              <Ionicons name={focused ? 'search' : 'search-outline'} size={23} color={focused ? colors.accent : '#fff'} />
+              <Ionicons name={focused ? 'search' : 'search-outline'} size={22} color={focused ? colors.accent : colors.textMuted} />
             ),
           }}
         />
@@ -65,7 +67,7 @@ export default function TabsLayout() {
           options={{
             title: 'Library',
             tabBarIcon: ({ focused }) => (
-              <Ionicons name={focused ? 'library' : 'library-outline'} size={23} color={focused ? colors.accent : '#fff'} />
+              <Ionicons name={focused ? 'library' : 'library-outline'} size={22} color={focused ? colors.accent : colors.textMuted} />
             ),
           }}
         />
@@ -75,17 +77,17 @@ export default function TabsLayout() {
             title: 'Profile',
             tabBarAccessibilityLabel: 'Profile and settings',
             tabBarIcon: ({ focused }) => (
-              <Ionicons name={focused ? 'person' : 'person-outline'} size={23} color={focused ? colors.accent : '#fff'} />
+              <Ionicons name={focused ? 'person' : 'person-outline'} size={22} color={focused ? colors.accent : colors.textMuted} />
             ),
           }}
         />
       </Tabs>
 
-      <MiniPlayer bottomOffset={tabBottom + TAB_BAR_HEIGHT + spacing.sm} />
+      <MiniPlayer bottomOffset={tabBarHeight + spacing.sm} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#000' },
+  container: { flex: 1, backgroundColor: colors.bg },
 });

@@ -8,7 +8,6 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArtworkTile } from '@/components/ArtworkTile';
 import { EmptyState } from '@/components/EmptyState';
-import { ScreenHeader } from '@/components/ScreenHeader';
 import { SkeletonRows } from '@/components/Skeleton';
 import { TrackRow } from '@/components/TrackRow';
 import { tunelyApi } from '@/services/api';
@@ -109,18 +108,27 @@ export default function LibraryScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <ScreenHeader
-        title="Library"
-        subtitle={`${shownPlaylists.length} playlists · ${shownLiked.length} liked${remotePlaylists ? ' · YouTube' : ' · On device'}`}
-        rightSlot={
+      <View style={styles.banner}>
+        <View style={styles.bannerCopy}>
+          <Text style={styles.bannerTitle}>Library</Text>
+          <Text numberOfLines={1} style={styles.bannerSubtitle}>
+            {`${shownPlaylists.length} playlists · ${shownLiked.length} liked${remotePlaylists ? ' · YouTube' : ' · On device'}`}
+          </Text>
+        </View>
+        <View style={styles.bannerActions}>
           <Pressable onPress={() => setComposerOpen(true)}
             style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}
             android_ripple={{ color: colors.accentMuted, borderless: true }}
             accessibilityRole="button" accessibilityLabel="Create playlist">
             <Ionicons name="add" size={22} color={colors.accentText} />
           </Pressable>
-        }
-      />
+          <Pressable onPress={() => router.push('/(tabs)/profile')}
+            style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}
+            accessibilityRole="button" accessibilityLabel="Profile, Aniruth Reddy">
+            <Text style={styles.avatarText}>AR</Text>
+          </Pressable>
+        </View>
+      </View>
 
       <View style={styles.segmented}>
         {(['playlists', 'albums', 'liked'] as FilterTab[]).map((key) => (
@@ -281,22 +289,37 @@ function PlaylistRow({ playlist, onPress }: { playlist: Playlist; onPress: () =>
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.bg },
+  banner: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: spacing.xl, paddingTop: spacing.sm, paddingBottom: spacing.lg,
+    gap: spacing.md,
+  },
+  bannerCopy: { flex: 1, gap: 2 },
+  bannerTitle: { fontSize: 40, lineHeight: 46, fontWeight: '800', letterSpacing: -1, color: '#fff' },
+  bannerSubtitle: { ...typography.body, color: colors.textSecondary },
+  bannerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  avatar: {
+    width: 46, height: 46, borderRadius: 23,
+    backgroundColor: '#3A3A4A', borderWidth: 2, borderColor: 'rgba(255,255,255,0.25)',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  avatarText: { color: '#fff', fontSize: 17, fontWeight: '700' },
   addButton: {
     width: 38, height: 38, borderRadius: radii.pill, backgroundColor: colors.accent,
     alignItems: 'center', justifyContent: 'center',
   },
   segmented: {
-    flexDirection: 'row', marginHorizontal: spacing.lg, marginBottom: spacing.md,
+    flexDirection: 'row', marginHorizontal: spacing.xl, marginBottom: spacing.md,
     padding: 4, backgroundColor: colors.surface, borderRadius: radii.pill,
     borderWidth: 1, borderColor: colors.borderSubtle,
   },
-  segmentBtn: { flex: 1, paddingVertical: spacing.sm, borderRadius: radii.pill, alignItems: 'center' },
+  segmentBtn: { flex: 1, paddingVertical: spacing.sm, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center' },
   segmentActive: { backgroundColor: colors.surfaceElevated },
-  segmentText: { ...typography.caption, fontSize: 13, fontWeight: '600', color: colors.textMuted },
+  segmentText: { ...typography.caption, fontSize: 13, fontWeight: '600', color: colors.textMuted, textAlign: 'center' },
   segmentTextActive: { color: colors.textPrimary },
   notice: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
-    marginHorizontal: spacing.lg, marginBottom: spacing.md, padding: spacing.md,
+    marginHorizontal: spacing.xl, marginBottom: spacing.md, padding: spacing.md,
     backgroundColor: 'rgba(255, 181, 71, 0.08)', borderRadius: radii.md,
     borderWidth: 1, borderColor: 'rgba(255, 181, 71, 0.25)',
   },
@@ -305,11 +328,11 @@ const styles = StyleSheet.create({
   listContent: { paddingBottom: 190 },
   albumsHint: {
     ...typography.caption, color: colors.textMuted,
-    paddingHorizontal: spacing.lg, paddingBottom: spacing.sm,
+    paddingHorizontal: spacing.xl, paddingBottom: spacing.sm,
   },
   playlistRow: {
     flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: spacing.lg, paddingVertical: spacing.sm + 2, gap: spacing.md,
+    paddingHorizontal: spacing.xl, paddingVertical: spacing.sm + 2, gap: spacing.md,
   },
   rowPressed: { backgroundColor: colors.surfacePressed },
   playlistMeta: { flex: 1, gap: 3 },

@@ -1,7 +1,7 @@
 /**
  * Tunely backend client (FastAPI + ytmusicapi, see /backend).
  * Backend URL comes from in-app Settings (persisted), defaulting to
- * EXPO_PUBLIC_API_URL, defaulting to the hosted Tunely backend.
+ * the hosted Tunely backend. No .env file is needed to launch.
  * Google/YouTube tokens never reach the app: linking happens server-side
  * via the device flow; the app only holds the backend session cookie.
  */
