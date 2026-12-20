@@ -1,0 +1,149 @@
+import { Ionicons } from '@expo/vector-icons';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ArtworkTile } from '@/components/ArtworkTile';
+import { useLibraryStore } from '@/stores/useLibraryStore';
+import { usePlayerStore } from '@/stores/usePlayerStore';
+import { colors, radii, spacing, typography } from '@/theme/tokens';
+import type { Track } from '@/types/music';
+import { formatDuration } from '@/utils/format';
+
+interface TrackRowProps {
+  track: Track;
+  index?: number;
+  contextQueue?: Track[];
+  showIndex?: boolean;
+  onPress?: () => void;
+}
+
+export function TrackRow({
+  track,
+  index,
+  contextQueue,
+  showIndex = false,
+  onPress,
+}: TrackRowProps) {
+  const isCurrent = usePlayerStore((state) => state.currentTrack?.id === track.id);
+  const isPlaying = usePlayerStore((state) => state.isPlaying && state.currentTrack?.id === track.id);
+  const playTrack = usePlayerStore((state) => state.playTrack);
+  const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
+
+  const isLiked = useLibraryStore((state) => state.likedTrackIds.includes(track.id));
+  const toggleLike = useLibraryStore((state) => state.toggleLike);
+
+  const handlePress = () => {
+    if (onPress) {
+      onPress();
+      return;
+    }
+    if (isCurrent) {
+      togglePlayPause();
+    } else {
+      playTrack(track, contextQueue);
+    }
+  };
+
+  return (
+    <Pressable
+      onPress={handlePress}
+      style={({ pressed }) => [
+        styles.row,
+        isCurrent && styles.rowActive,
+        pressed && styles.rowPressed,
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={`${track.title} by ${track.artist}`}
+    >
+      {showIndex && index !== undefined ? (
+        <View style={styles.indexSlot}>
+          {isPlaying ? (
+            <Ionicons name="stats-chart" size={14} color={colors.accent} />
+          ) : (
+            <Text style={[styles.indexText, isCurrent && styles.activeText]}>
+              {index + 1}
+            </Text>
+          )}
+        </View>
+      ) : null}
+
+      <ArtworkTile artwork={track.artwork} size={48} borderRadius={10} showRing={false} />
+
+      <View style={styles.meta}>
+        <Text
+          numberOfLines={1}
+          style={[styles.title, isCurrent && styles.activeText]}
+        >
+          {track.title}
+        </Text>
+        <Text numberOfLines={1} style={styles.subtitle}>
+          {track.artist} · {track.album}
+        </Text>
+      </View>
+
+      <Text style={styles.duration}>{formatDuration(track.durationMs)}</Text>
+
+      <Pressable
+        onPress={() => toggleLike(track.id)}
+        hitSlop={10}
+        style={styles.iconButton}
+        accessibilityRole="button"
+        accessibilityLabel={isLiked ? 'Remove from liked tracks' : 'Like track'}
+      >
+        <Ionicons
+          name={isLiked ? 'heart' : 'heart-outline'}
+          size={19}
+          color={isLiked ? colors.accent : colors.textMuted}
+        />
+      </Pressable>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: spacing.sm + 2,
+    paddingHorizontal: spacing.lg,
+    gap: spacing.md,
+    borderRadius: radii.md,
+  },
+  rowActive: {
+    backgroundColor: 'rgba(46, 229, 157, 0.06)',
+  },
+  rowPressed: {
+    backgroundColor: colors.surfacePressed,
+  },
+  indexSlot: {
+    width: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  indexText: {
+    ...typography.caption,
+    color: colors.textMuted,
+    fontVariant: ['tabular-nums'],
+  },
+  meta: {
+    flex: 1,
+    gap: 2,
+  },
+  title: {
+    ...typography.subtitle,
+    color: colors.textPrimary,
+  },
+  activeText: {
+    color: colors.accent,
+  },
+  subtitle: {
+    ...typography.caption,
+    color: colors.textSecondary,
+  },
+  duration: {
+    ...typography.caption,
+    color: colors.textMuted,
+    fontVariant: ['tabular-nums'],
+  },
+  iconButton: {
+    padding: 2,
+  },
+});

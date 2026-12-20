@@ -1,0 +1,100 @@
+import { Ionicons } from '@expo/vector-icons';
+import { Tabs } from 'expo-router/js-tabs';
+import { StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { MiniPlayer } from '@/components/MiniPlayer';
+import { colors, spacing } from '@/theme/tokens';
+
+const TAB_BAR_BASE_HEIGHT = 60;
+
+export default function TabsLayout() {
+  const insets = useSafeAreaInsets();
+  const tabBarHeight = TAB_BAR_BASE_HEIGHT + insets.bottom;
+
+  return (
+    <View style={styles.container}>
+      <Tabs
+        screenOptions={{
+          headerShown: false,
+          tabBarActiveTintColor: colors.accent,
+          tabBarInactiveTintColor: colors.textMuted,
+          tabBarHideOnKeyboard: true,
+          tabBarStyle: {
+            backgroundColor: colors.tabBar,
+            borderTopColor: colors.borderSubtle,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            height: tabBarHeight,
+            paddingTop: spacing.xs + 2,
+            paddingBottom: Math.max(insets.bottom, spacing.xs),
+          },
+          tabBarLabelStyle: {
+            fontSize: 11,
+            fontWeight: '600',
+          },
+        }}
+      >
+        <Tabs.Screen
+          name="index"
+          options={{
+            title: 'Home',
+            tabBarIcon: ({ focused }) => (
+              <Ionicons
+                name={focused ? 'home' : 'home-outline'}
+                size={22}
+                color={focused ? colors.accent : colors.textMuted}
+              />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="search"
+          options={{
+            title: 'Search',
+            tabBarIcon: ({ focused }) => (
+              <Ionicons
+                name={focused ? 'search' : 'search-outline'}
+                size={22}
+                color={focused ? colors.accent : colors.textMuted}
+              />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="library"
+          options={{
+            title: 'Library',
+            tabBarIcon: ({ focused }) => (
+              <Ionicons
+                name={focused ? 'library' : 'library-outline'}
+                size={22}
+                color={focused ? colors.accent : colors.textMuted}
+              />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="profile"
+          options={{
+            title: 'Profile',
+            tabBarIcon: ({ focused }) => (
+              <Ionicons
+                name={focused ? 'person' : 'person-outline'}
+                size={22}
+                color={focused ? colors.accent : colors.textMuted}
+              />
+            ),
+          }}
+        />
+      </Tabs>
+
+      <MiniPlayer bottomOffset={tabBarHeight + spacing.sm} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: colors.bg,
+  },
+});

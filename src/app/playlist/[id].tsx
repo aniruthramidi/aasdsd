@@ -1,0 +1,253 @@
+import { Ionicons } from '@expo/vector-icons';
+import { FlashList } from '@shopify/flash-list';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useMemo } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { ArtworkTile } from '@/components/ArtworkTile';
+import { EmptyState } from '@/components/EmptyState';
+import { TrackRow } from '@/components/TrackRow';
+import { TRACK_BY_ID } from '@/data/catalog';
+import { useLibraryStore } from '@/stores/useLibraryStore';
+import { usePlayerStore } from '@/stores/usePlayerStore';
+import { colors, radii, spacing, typography } from '@/theme/tokens';
+import type { Track } from '@/types/music';
+import { formatTotalDuration } from '@/utils/format';
+
+export default function PlaylistDetailScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const playlists = useLibraryStore((state) => state.playlists);
+  const playTrack = usePlayerStore((state) => state.playTrack);
+  const toggleShuffle = usePlayerStore((state) => state.toggleShuffle);
+  const shuffle = usePlayerStore((state) => state.shuffle);
+
+  const playlist = useMemo(
+    () => playlists.find((item) => item.id === id),
+    [playlists, id],
+  );
+
+  const tracks = useMemo(() => {
+    if (!playlist) return [];
+    return playlist.trackIds
+      .map((trackId) => TRACK_BY_ID[trackId])
+      .filter((track): track is Track => Boolean(track));
+  }, [playlist]);
+
+  if (!playlist) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.topBar}>
+          <Pressable onPress={() => router.back()} style={styles.backBtn} hitSlop={10}>
+            <Ionicons name="chevron-back" size={22} color={colors.textPrimary} />
+          </Pressable>
+        </View>
+        <EmptyState
+          icon="albums-outline"
+          title="Playlist not found"
+          description="This playlist may have been removed."
+        />
+      </SafeAreaView>
+    );
+  }
+
+  const handlePlayAll = () => {
+    if (tracks.length === 0) return;
+    playTrack(tracks[0], tracks);
+  };
+
+  const handleShufflePlay = () => {
+    if (tracks.length === 0) return;
+    if (!shuffle) toggleShuffle();
+    const randomIndex = Math.floor(Math.random() * tracks.length);
+    playTrack(tracks[randomIndex], tracks);
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+      <View style={styles.topBar}>
+        <Pressable
+          onPress={() => router.back()}
+          style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
+          <Ionicons name="chevron-back" size={22} color={colors.textPrimary} />
+        </Pressable>
+        <Text numberOfLines={1} style={styles.topTitle}>
+          {playlist.subtitle}
+        </Text>
+        <View style={styles.topSpacer} />
+      </View>
+
+      <FlashList
+        data={tracks}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+        ListHeaderComponent={
+          <View style={styles.hero}>
+            <ArtworkTile artwork={playlist.artwork} size={184} borderRadius={22} />
+
+            <View style={styles.heroCopy}>
+              <Text style={styles.title}>{playlist.title}</Text>
+              <Text style={styles.description}>{playlist.description}</Text>
+              <Text style={styles.meta}>
+                {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
+                {tracks.length > 0 ? ` · ${formatTotalDuration(tracks)}` : ''}
+                {` · ${playlist.updatedLabel}`}
+              </Text>
+            </View>
+
+            <View style={styles.ctaRow}>
+              <Pressable
+                onPress={handlePlayAll}
+                disabled={tracks.length === 0}
+                style={({ pressed }) => [
+                  styles.playBtn,
+                  tracks.length === 0 && styles.disabled,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons name="play" size={18} color={colors.accentText} />
+                <Text style={styles.playBtnText}>Play</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={handleShufflePlay}
+                disabled={tracks.length === 0}
+                style={({ pressed }) => [
+                  styles.shuffleBtn,
+                  tracks.length === 0 && styles.disabled,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons name="shuffle" size={18} color={colors.textPrimary} />
+                <Text style={styles.shuffleBtnText}>Shuffle</Text>
+              </Pressable>
+            </View>
+          </View>
+        }
+        renderItem={({ item, index }) => (
+          <TrackRow
+            track={item}
+            index={index}
+            contextQueue={tracks}
+            showIndex
+          />
+        )}
+        ListEmptyComponent={
+          <EmptyState
+            icon="musical-notes-outline"
+            title="Empty playlist"
+            description="Add tracks from Search or Home to start listening."
+          />
+        }
+      />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: colors.bg,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceElevated,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topTitle: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+  },
+  topSpacer: {
+    width: 38,
+  },
+  listContent: {
+    paddingBottom: spacing.xxxl,
+  },
+  hero: {
+    alignItems: 'center',
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xl,
+    gap: spacing.lg,
+  },
+  heroCopy: {
+    alignItems: 'center',
+    gap: spacing.xs + 2,
+  },
+  title: {
+    ...typography.hero,
+    fontSize: 26,
+    color: colors.textPrimary,
+    textAlign: 'center',
+  },
+  description: {
+    ...typography.body,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    maxWidth: 320,
+  },
+  meta: {
+    ...typography.caption,
+    color: colors.textMuted,
+    marginTop: 2,
+  },
+  ctaRow: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: spacing.md,
+  },
+  playBtn: {
+    flex: 1,
+    height: 48,
+    borderRadius: radii.pill,
+    backgroundColor: colors.accent,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+  },
+  playBtnText: {
+    ...typography.subtitle,
+    color: colors.accentText,
+    fontWeight: '700',
+  },
+  shuffleBtn: {
+    flex: 1,
+    height: 48,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+  },
+  shuffleBtnText: {
+    ...typography.subtitle,
+    color: colors.textPrimary,
+  },
+  disabled: {
+    opacity: 0.45,
+  },
+  pressed: {
+    opacity: 0.84,
+  },
+});
