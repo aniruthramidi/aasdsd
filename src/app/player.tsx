@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
   LayoutChangeEvent,
   Linking,
+  PanResponder,
   type GestureResponderEvent,
   Pressable,
   ScrollView,
@@ -46,6 +47,7 @@ export default function PlayerModal() {
   const previewArtworkUrl = usePlayerStore((s) => s.previewArtworkUrl);
   const previewDurationMs = usePlayerStore((s) => s.previewDurationMs);
   const setPlayerExpanded = usePlayerStore((s) => s.setPlayerExpanded);
+  const setPlaybackMode = usePlayerStore((s) => s.setPlaybackMode);
   const toggleShuffle = usePlayerStore((s) => s.toggleShuffle);
   const cycleRepeat = usePlayerStore((s) => s.cycleRepeat);
   const volume = usePlayerStore((s) => s.volume);
@@ -75,6 +77,32 @@ export default function PlayerModal() {
       setVolume(Math.min(1, Math.max(0, e.nativeEvent.locationX / width)));
     }
   };
+  // The player closes ONLY from the top grab bar: tap it, or drag it
+  // down. Modal swipe-to-dismiss is disabled in _layout, and taps/swipes
+  // on artwork/background do nothing (controls still work normally).
+  const grabResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderRelease: (_e, gesture) => {
+          if (Math.abs(gesture.dy) < 8 || gesture.dy > 40) router.back();
+        },
+        onPanResponderTerminate: () => {},
+      }),
+    [],
+  );
+  const grabBar = (
+    <View
+      {...grabResponder.panHandlers}
+      style={styles.grabWrap}
+      accessibilityRole="button"
+      accessibilityLabel="Close player"
+      accessibilityHint="Tap or drag down to close"
+    >
+      <View style={styles.grabHandle} />
+    </View>
+  );
   const scrollRef = useRef<{
     scrollToEnd: (o?: { animated?: boolean }) => void;
     scrollTo: (o: { y: number; animated?: boolean }) => void;
@@ -108,7 +136,14 @@ export default function PlayerModal() {
   useFocusEffect(
     useCallback(() => {
       setPlayerExpanded(true);
-      return () => setPlayerExpanded(false);
+      return () => {
+        setPlayerExpanded(false);
+        // The visible embed lives only on this screen (never in the
+        // mini-player), so closing the player returns to the preview.
+        if (usePlayerStore.getState().playbackMode === 'youtube') {
+          usePlayerStore.getState().setPlaybackMode('preview');
+        }
+      };
     }, [setPlayerExpanded]),
   );
 
@@ -121,7 +156,7 @@ export default function PlayerModal() {
   if (!currentTrack) {
     return (
       <SafeAreaView style={styles.safeArea}>
-        <View style={styles.grabWrap}><View style={styles.grabHandle} /></View>
+        {grabBar}
         <EmptyState icon="musical-notes-outline" title="Nothing playing" description="Pick any track to start listening." />
       </SafeAreaView>
     );
@@ -173,14 +208,7 @@ export default function PlayerModal() {
       <View style={styles.bgTint} />
 
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-        <Pressable
-          onPress={() => router.back()}
-          style={styles.grabWrap}
-          accessibilityRole="button"
-          accessibilityLabel="Close player"
-        >
-          <View style={styles.grabHandle} />
-        </Pressable>
+        {grabBar}
 
         <ScrollView
           ref={scrollRef as never}
@@ -319,26 +347,49 @@ export default function PlayerModal() {
             </Pressable>
           </View>
 
-          {/* Full song by default: the official YouTube embed, always
-              visible below the square art and controls. It stays mounted
-              (with its error) even if playback falls back to the preview. */}
-          {currentTrack.source === 'youtube' ? (
-            <YouTubeEmbedPlayer variant="expanded" />
+          {/* No YouTube video screen by default: square artwork + 30s
+              preview. The official embed appears, fully visible, only
+              after the user taps 'Full song'. */}
+          {currentTrack.source === 'youtube' && playbackMode === 'youtube' ? (
+            <YouTubeEmbedPlayer />
           ) : null}
 
           {currentTrack.source === 'youtube' ? (
-            <Text style={styles.noteText}>
-              {playbackMode === 'preview'
-                ? previewStatus === 'loading'
-                  ? 'Loading 30-second preview…'
-                  : previewStatus === 'unavailable'
-                    ? 'No preview available for this track'
-                    : '30-second preview via Apple Music (YouTube embed unavailable)'
-                : 'Full song via the official YouTube player above'}
-            </Text>
+            <>
+              <Pressable
+                onPress={() =>
+                  setPlaybackMode(playbackMode === 'youtube' ? 'preview' : 'youtube')
+                }
+                style={styles.fullSongButton}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  playbackMode === 'youtube'
+                    ? 'Back to 30-second preview'
+                    : 'Play full song in YouTube player'
+                }
+              >
+                <Ionicons
+                  name={playbackMode === 'youtube' ? 'musical-note' : 'logo-youtube'}
+                  size={18}
+                  color="#fff"
+                />
+                <Text style={styles.fullSongText}>
+                  {playbackMode === 'youtube' ? 'Back to preview' : 'Full song'}
+                </Text>
+              </Pressable>
+              <Text style={styles.noteText}>
+                {playbackMode === 'preview'
+                  ? previewStatus === 'loading'
+                    ? 'Loading 30-second preview…'
+                    : previewStatus === 'unavailable'
+                      ? 'No preview available — tap Full song to play in the YouTube player'
+                      : '30-second preview via Apple Music'
+                  : 'Full song via the official YouTube player above'}
+              </Text>
+            </>
           ) : null}
 
-          {playbackError && currentTrack.source !== 'youtube' ? (
+          {playbackError ? (
             <View style={styles.errorNotice}>
               <Ionicons name="alert-circle-outline" size={18} color={colors.warning} />
               <Text style={styles.errorText}>{playbackError}</Text>
@@ -456,7 +507,7 @@ const styles = StyleSheet.create({
   bgImage: { ...StyleSheet.absoluteFill, opacity: 0.85 },
   bgTint: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(20,16,14,0.72)' },
   safeArea: { flex: 1 },
-  grabWrap: { alignItems: 'center', paddingTop: spacing.sm, paddingBottom: spacing.md },
+  grabWrap: { alignItems: 'center', paddingTop: spacing.md, paddingBottom: spacing.lg, alignSelf: 'stretch' },
   grabHandle: { width: 40, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.45)' },
   scrollContent: { paddingBottom: spacing.xxxl },
   artworkWrap: {
@@ -519,6 +570,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: 64, marginTop: spacing.xl,
   },
+  fullSongButton: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm,
+    alignSelf: 'center', marginTop: spacing.xl,
+    backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 999,
+    paddingHorizontal: spacing.xl, paddingVertical: spacing.md,
+  },
+  fullSongText: { ...typography.caption, color: '#fff', fontWeight: '700', fontSize: 15 },
   noteText: {
     ...typography.micro, color: 'rgba(255,255,255,0.5)',
     textAlign: 'center', paddingHorizontal: spacing.xxl, marginTop: spacing.lg,

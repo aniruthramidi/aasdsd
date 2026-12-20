@@ -1,10 +1,11 @@
 import SwiftUI
 import WebKit
 
-/// Full-screen player: square artwork, the official YouTube embed
-/// (visible, playing the full song — no stream extraction), transport
-/// controls, a volume slider wired into the embed via JavaScript, and
-/// lyrics from `GET /api/lyrics/{videoId}`.
+/// Full-screen player: square artwork and a 30-second preview by
+/// default — no YouTube video screen. Tapping "Full song" swaps in the
+/// official YouTube embed, fully visible (no stream extraction), with
+/// transport controls, a volume slider, and lyrics from
+/// `GET /api/lyrics/{videoId}`.
 struct PlayerView: View {
     @EnvironmentObject private var player: PlayerStore
     @Environment(\.dismiss) private var dismiss
@@ -40,8 +41,9 @@ struct PlayerView: View {
                             }
                         }
 
-                        // Official YouTube embed — always visible while
-                        // the song plays.
+                        // Official YouTube embed — only after tapping
+                        // "Full song", and fully visible while it plays.
+                        if player.showFullSong {
                         VStack(spacing: 8) {
                             YouTubeEmbedView(
                                 videoID: track.id,
@@ -54,6 +56,8 @@ struct PlayerView: View {
                                 },
                                 onError: { code in
                                     embedError = Self.embedErrorMessage(code: code)
+                                        + " Playing the 30-second preview instead."
+                                    player.embedFailed()
                                 }
                             )
                             .aspectRatio(16 / 9, contentMode: .fit)
@@ -89,6 +93,44 @@ struct PlayerView: View {
                                 }
                             }
                         }
+                        }
+
+                        // Full song is opt-in: the embed above only
+                        // appears after this tap.
+                        VStack(spacing: 8) {
+                            Button {
+                                embedError = nil
+                                player.toggleFullSong()
+                            } label: {
+                                Label(
+                                    player.showFullSong ? "Back to preview" : "Full song",
+                                    systemImage: player.showFullSong
+                                        ? "music.note" : "play.rectangle.fill"
+                                )
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 10)
+                                .background(.white.opacity(0.14), in: Capsule())
+                            }
+                            .foregroundStyle(.white)
+                            .accessibilityLabel(
+                                player.showFullSong
+                                    ? "Back to 30-second preview"
+                                    : "Play full song in YouTube player"
+                            )
+
+                            Text(previewLabel)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+
+                            if let embedError, !player.showFullSong {
+                                Text(embedError)
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                    .multilineTextAlignment(.center)
+                            }
+                        }
 
                         progress
                         transportControls
@@ -110,15 +152,6 @@ struct PlayerView: View {
             .background(Theme.background)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "chevron.down")
-                            .font(.body.weight(.semibold))
-                    }
-                    .accessibilityLabel("Close player")
-                }
                 ToolbarItem(placement: .principal) {
                     Text("Now Playing")
                         .font(.subheadline.weight(.semibold))
@@ -127,17 +160,55 @@ struct PlayerView: View {
             }
         }
         .preferredColorScheme(.dark)
+        // Closes ONLY via the top grab bar: no swipe-to-dismiss, and
+        // taps/swipes on artwork/background do nothing.
+        .interactiveDismissDisabled(true)
+        .safeAreaInset(edge: .top) { grabBar }
         .task(id: player.current?.id) {
             embedError = nil
             await loadLyrics()
         }
         .onDisappear {
-            // The embed lives in this sheet, so closing it stops playback.
-            player.isPlaying = false
+            // The embed lives in this sheet, so closing it stops playback
+            // and returns to preview mode for the next open.
+            player.closePlayer()
         }
     }
 
     // MARK: - Pieces
+
+    /// Top grab bar: tap it, or drag it down, to close. This is the
+    /// only way to dismiss the player.
+    private var grabBar: some View {
+        Capsule()
+            .fill(.white.opacity(0.45))
+            .frame(width: 40, height: 5)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture { dismiss() }
+            .gesture(
+                DragGesture(minimumDistance: 8)
+                    .onEnded { value in
+                        if value.translation.height > 40 { dismiss() }
+                    }
+            )
+            .accessibilityLabel("Close player")
+            .accessibilityHint("Tap or drag down to close")
+            .accessibilityAddTraits(.isButton)
+    }
+
+    private var previewLabel: String {
+        if player.showFullSong {
+            return "Full song via the official YouTube player above"
+        }
+        switch player.previewStatus {
+        case .loading: return "Loading 30-second preview…"
+        case .unavailable:
+            return "No preview available — tap Full song to play in the YouTube player"
+        case .idle, .ready: return "30-second preview via Apple Music"
+        }
+    }
 
     private var progress: some View {
         VStack(spacing: 6) {
@@ -192,7 +263,8 @@ struct PlayerView: View {
         HStack(spacing: 12) {
             Image(systemName: player.volume == 0 ? "speaker.slash.fill" : "speaker.fill")
                 .foregroundStyle(.secondary)
-            // Forwarded to the embed as `player.setVolume(0…100)` via JS.
+            // Applied to the preview player, and forwarded to the embed
+            // as `player.setVolume(0…100)` via JS in full-song mode.
             Slider(value: $player.volume, in: 0...1)
                 .tint(.white)
                 .accessibilityLabel("Volume")

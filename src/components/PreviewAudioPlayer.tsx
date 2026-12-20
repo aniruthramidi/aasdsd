@@ -5,9 +5,9 @@ import { usePlayerStore } from '@/stores/usePlayerStore';
 
 /**
  * Headless legal 30s-preview audio (iTunes previewUrl via expo-audio).
- * Mounted once at root. Fallback only: the full song plays in the visible
- * official YouTube embed by default, and this preview runs only when that
- * embed errors (playbackMode === 'preview').
+ * Mounted once at root. This is the DEFAULT playback (square artwork, no
+ * YouTube video screen); the visible official embed only appears when
+ * the user taps 'Full song' (playbackMode === 'youtube').
  */
 export function PreviewAudioPlayer() {
   const player = useAudioPlayer(null);
@@ -50,11 +50,11 @@ export function PreviewAudioPlayer() {
       const s = usePlayerStore.getState();
       if (s.currentTrack?.id !== currentTrack.id) return;
       if (!preview) {
-        // Embed already failed and there is no legal preview either:
-        // say so honestly instead of bouncing back to the broken embed.
+        // No legal preview for this track: say so honestly and point to
+        // the explicit 'Full song' button instead of auto-showing video.
         s.setPreviewState('unavailable', null);
         s.setPlaybackError(
-          'The YouTube embed could not play this track and no 30-second preview is available. Open it in YouTube instead.',
+          'No 30-second preview is available for this track. Tap Full song to play it in the YouTube player.',
         );
         return;
       }

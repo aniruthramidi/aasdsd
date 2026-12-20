@@ -83,6 +83,9 @@ function RootNavigator() {
           options={{
             presentation: 'modal',
             animation: 'slide_from_bottom',
+            // No swipe-to-dismiss anywhere on the player: it closes
+            // only via the top grab bar (tap or drag down on it).
+            gestureEnabled: false,
             contentStyle: { backgroundColor: colors.bg },
           }}
         />

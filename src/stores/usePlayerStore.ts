@@ -60,9 +60,9 @@ function trackPatch(track: Track) {
     positionMs: 0,
     isPlaying: playable,
     playbackError: playable ? null : NO_AUDIO,
-    // Full song first: the visible official YouTube embed is the default.
-    // 'preview' (30s) is only entered if that embed errors.
-    playbackMode: 'youtube' as const,
+    // No YouTube video screen by default: square artwork + 30s preview.
+    // 'youtube' (visible embed) only when user taps 'Full song'.
+    playbackMode: 'preview' as const,
     previewStatus: 'idle' as const,
     previewArtworkUrl: null,
     previewDurationMs: 30000,
@@ -82,7 +82,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   playbackNonce: 0,
   seekNonce: 0,
   seekTargetMs: 0,
-  playbackMode: 'youtube',
+  playbackMode: 'preview',
   previewStatus: 'idle',
   previewArtworkUrl: null,
   previewDurationMs: 30000,

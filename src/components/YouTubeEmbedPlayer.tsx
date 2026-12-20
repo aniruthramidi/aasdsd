@@ -13,17 +13,13 @@ import { usePlayerStore } from '@/stores/usePlayerStore';
 import { colors, spacing, typography } from '@/theme/tokens';
 
 /**
- * Official YouTube IFrame embed, rendered INLINE wherever mounted:
- * large (16:9) inside the player screen, small inside the mini-player.
- * It must NOT be a root-layout absolute overlay: the player route is a
- * native modal on iOS, so anything mounted next to the root Stack sits
- * UNDER the modal and is invisible (the "no video box" bug). Only one
- * instance mounts at a time (MiniPlayer yields while player is expanded)
- * and playback resumes from the stored position on remount.
- * No stream extraction — playback is YouTube's own embed. This is the
- * default full-song player and is never hidden to play audio secretly:
- * only if the embed itself errors does playback fall back to the legal
- * 30-second preview, with this frame (and its error) still visible.
+ * Official YouTube IFrame embed, rendered INLINE in the player screen.
+ * It is NOT shown by default and never in the mini-player: it only mounts
+ * when the user taps 'Full song', and while mounted it stays fully
+ * visible (never hidden/obscured to play audio secretly). No stream
+ * extraction — playback is YouTube's own embed. If the embed errors,
+ * playback falls back to the legal 30-second preview and this frame
+ * unmounts, with the error shown as a notice in the player.
  */
 
 function embedHtml(videoId: string, startSeconds: number, initialVolume: number): string {
@@ -84,7 +80,7 @@ const ERROR_MESSAGES: Record<number, string> = {
   150: 'The owner disabled embedding for this video. Open it in YouTube instead.',
 };
 
-export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }) {
+export function YouTubeEmbedPlayer() {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const playbackNonce = usePlayerStore((s) => s.playbackNonce);
@@ -107,7 +103,7 @@ export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }
   }>({ key: '', status: 'loading' });
 
   const videoId = currentTrack?.source === 'youtube' ? currentTrack.id : null;
-  const mountKey = `${videoId}-${playbackNonce}-${variant}`;
+  const mountKey = `${videoId}-${playbackNonce}`;
 
   // Resume position captured once per mount/track.
   const startSeconds = useMemo(
@@ -146,9 +142,9 @@ export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }
     setStatus('error');
     if (failedKeyRef.current === mountKey) return;
     failedKeyRef.current = mountKey;
-    // Full song failed in the embed: fall back to the 30s preview.
-    // The embed frame stays visible with this notice. (Guarded so a
-    // remounted embed erroring again doesn't restart the preview.)
+    // Full song failed in the embed: fall back to the 30s preview;
+    // the player shows this error as a notice. (Guarded so a remounted
+    // embed erroring again doesn't restart the preview.)
     if (usePlayerStore.getState().playbackMode === 'youtube') {
       setPlaybackMode('preview');
     }
@@ -174,12 +170,6 @@ export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }
       } else if (msg.type === 'state') {
         if (msg.state === 1) {
           setStatus('ready');
-          if (usePlayerStore.getState().playbackMode === 'preview') {
-            // Embed is playing (recovered, or remounted in the expanded
-            // player): hand playback back to it, pause the preview.
-            failedKeyRef.current = '';
-            setPlaybackMode('youtube', { resetPosition: false });
-          }
           setPlayingFromEmbed(true);
         } else if (msg.state === 2) setPlayingFromEmbed(false);
         else if (msg.state === 0) handleEmbedEnded();
@@ -199,10 +189,9 @@ export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }
     }
   };
 
-  const expanded = variant === 'expanded';
 
   return (
-    <View style={expanded ? styles.expandedFrame : styles.miniFrame}>
+    <View style={styles.expandedFrame}>
       <EmbedWebView
         key={mountKey}
         ref={webRef}
@@ -231,39 +220,31 @@ export function YouTubeEmbedPlayer({ variant }: { variant: 'expanded' | 'mini' }
             <>
               <ActivityIndicator
                 color={colors.accent}
-                size={expanded ? 'large' : 'small'}
+                size="large"
               />
-              {expanded ? (
-                <Text style={styles.placeholderText}>Loading YouTube player…</Text>
-              ) : null}
+              <Text style={styles.placeholderText}>Loading YouTube player…</Text>
             </>
           ) : (
             <>
               <Ionicons
                 name="alert-circle-outline"
-                size={expanded ? 28 : 16}
+                size={28}
                 color={colors.warning}
               />
-              {expanded ? (
-                <>
-                  <Text style={styles.placeholderText}>
-                    {playbackError ?? 'YouTube could not play this track here.'}
-                  </Text>
-                  <Pressable
-                    onPress={() =>
-                      void Linking.openURL(
-                        `https://www.youtube.com/watch?v=${videoId}`,
-                      )
-                    }
-                    style={styles.openButton}
-                    accessibilityRole="button"
-                    accessibilityLabel="Open in YouTube"
-                  >
-                    <Ionicons name="logo-youtube" size={16} color="#fff" />
-                    <Text style={styles.openButtonText}>Open in YouTube</Text>
-                  </Pressable>
-                </>
-              ) : null}
+              <Text style={styles.placeholderText}>
+                {playbackError ?? 'YouTube could not play this track here.'}
+              </Text>
+              <Pressable
+                onPress={() =>
+                  void Linking.openURL(`https://www.youtube.com/watch?v=${videoId}`)
+                }
+                style={styles.openButton}
+                accessibilityRole="button"
+                accessibilityLabel="Open in YouTube"
+              >
+                <Ionicons name="logo-youtube" size={16} color="#fff" />
+                <Text style={styles.openButtonText}>Open in YouTube</Text>
+              </Pressable>
             </>
           )}
         </View>
@@ -283,13 +264,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#000',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.borderSubtle,
-  },
-  miniFrame: {
-    width: 96,
-    height: 54,
-    borderRadius: 8,
-    overflow: 'hidden',
-    backgroundColor: '#000',
   },
   webview: { flex: 1, backgroundColor: '#000' },
   placeholder: {

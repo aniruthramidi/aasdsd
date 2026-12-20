@@ -3,7 +3,6 @@ import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { ArtworkTile } from '@/components/ArtworkTile';
-import { YouTubeEmbedPlayer } from '@/components/YouTubeEmbedPlayer';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { colors, spacing, typography } from '@/theme/tokens';
 
@@ -17,7 +16,6 @@ export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const skipNext = usePlayerStore((state) => state.skipNext);
-  const playerExpanded = usePlayerStore((state) => state.playerExpanded);
   const previewArtworkUrl = usePlayerStore((state) => state.previewArtworkUrl);
 
   if (!currentTrack) return null;
@@ -34,19 +32,14 @@ export function MiniPlayer({ bottomOffset }: MiniPlayerProps) {
         accessibilityRole="button"
         accessibilityLabel={`Now playing ${currentTrack.title} by ${currentTrack.artist}. Tap to expand.`}
       >
-        {/* Visible official embed (full song); yields to the expanded
-            player instance while that screen is open. */}
-        {currentTrack.source === 'youtube' && !playerExpanded ? (
-          <YouTubeEmbedPlayer variant="mini" />
-        ) : (
-          <ArtworkTile
-            artwork={currentTrack.artwork}
-            size={42}
-            borderRadius={7}
-            showRing={false}
-            thumbnailUrl={previewArtworkUrl ?? currentTrack.thumbnailUrl}
-          />
-        )}
+        {/* Square artwork only — no YouTube video in the mini-player. */}
+        <ArtworkTile
+          artwork={currentTrack.artwork}
+          size={42}
+          borderRadius={7}
+          showRing={false}
+          thumbnailUrl={previewArtworkUrl ?? currentTrack.thumbnailUrl}
+        />
 
         <View style={styles.meta}>
           <Text numberOfLines={1} style={styles.title}>{currentTrack.title}</Text>
